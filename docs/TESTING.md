@@ -564,7 +564,10 @@ both directions — false against the real `MODE_SPECS[Mode.CREATE_DEV_LOOP]`,
 true once `Bash(gh repo create *)` is withdrawn from a patched copy — and
 the two prompt builders: the create-dev-loop prompt naming the exact slug,
 confining writes, telling the session to perform Step 6, and never naming
-`gh pr comment`, which that mode's allow-list doesn't grant; the tend
+`gh pr comment`, which that mode's allow-list doesn't grant; the shared
+preamble saying build caches (`~/.m2`, `~/.gradle`) are readable only
+through the build tool, without naming `mvn` or `gradlew`, and surviving
+the lean profile's inlining in both modes; the tend
 prompt carrying the headless preamble, the merge authorization matching
 `allow_merge_eligible` in both directions, `gh pr comment` as the
 review-posting path without calling a missing Review object a blocked
