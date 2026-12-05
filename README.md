@@ -76,6 +76,17 @@ it*. See [Usage](#usage) below for the full command set.
   `llama-server`, a translating proxy) with an `anthropic-endpoint`
   provider in a routing file, no wrapper script needed. See
   [docs/HARNESSES.md](docs/HARNESSES.md#pick-your-provider).
+- **Provider routing and spending limits** (optional): a `routing.json`
+  sends each run to the cheapest provider trusted with that mode at that
+  repo's size, escalates to the next one when a run fails, and can cap
+  each provider's runs or tokens per hour, day or week; `gardener route`
+  explains a decision without dispatching anything. Every run records its
+  token usage, and `overnight --max-runs`/`--max-tokens` cap a night
+  without routing. Start from
+  [Pick your provider](docs/HARNESSES.md#pick-your-provider)'s quickstart;
+  the full rules are in
+  [Provider routing](docs/HARNESSES.md#provider-routing) and
+  [Spending limits](docs/USAGE.md#spending-limits).
 - **`gardener update`**: fast-forwards gardener's own checkout to `origin`
   — `gardener overnight` does this automatically before each run (opt out
   with `--no-self-update`), so a box running it unattended stays current
@@ -307,16 +318,19 @@ Details: https://danielstephenson.dev/usage-reporting
 ## Usage
 
 ```
-gardener align --repo <owner/repo> [--implement] [--file-issue] [--conventions-repo <git-url>] [--conventions-subdir <path>]
+gardener align --repo <owner/repo> [--implement | --file-issue] [--conventions-repo <git-url>] [--conventions-subdir <path>]
 gardener tend --repo <owner/repo> [--allow-merge]
 gardener allowlist list | add --repo <owner/repo> | remove --repo <owner/repo>
 gardener garden list | add --repo <owner/repo> | remove --repo <owner/repo>
-gardener overnight [--hours N] [--timeout SECONDS] [--concurrency N] [--strategy round-robin|issue-count|random|parpt] [--rescore-limit N] [--broken-first-limit N] [--no-self-update]
+gardener overnight [--hours N] [--timeout SECONDS] [--concurrency N] [--strategy round-robin|issue-count|random|parpt] [--rescore-limit N] [--broken-first-limit N] [--max-runs N] [--max-tokens N] [--no-self-update] [--no-preflight]
+gardener score [--repo <owner/repo>]... [--all] [--limit N] [--stale-days N] [--list [--json]]
 gardener ps [-a] [-q]
 gardener stop <session>... | --all [-t SECONDS]
 gardener kill <session>... | --all [-s SIGNAL]
 gardener doctor [-v] [--offline]
-gardener status [--repo <owner/repo>]
+gardener status [--repo <owner/repo>] [--limit N]
+gardener route --repo <owner/repo> [--mode MODE] [--path <dir>] [--no-health] [--no-ready]
+gardener hub serve | sync | status | devices | digest | city-still | token
 gardener tail-transcript <path> [-f]
 gardener dashboard [--port N]
 gardener update [--check]

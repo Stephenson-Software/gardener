@@ -8,12 +8,12 @@ Laid out as ports and adapters:
 - `model.py`: the domain values (`Provider`, `Rule`, `RoutingConfig`, `RepoProfile`,
   `Decision`, `Health`). No I/O, no harness detail.
 - `ports/`: one file per protocol the core talks through (`ProviderKind`, `HealthProbe`,
-  `Readiness`, `RepoProfiler`, `RoutingSource`, `ConcurrencyLimiter`, `AgentRunner`,
-  `RoutingObserver`); `ports/__init__.py` has the diagram.
+  `Readiness`, `RepoProfiler`, `RoutingSource`, `ConcurrencyLimiter`, `UsageLedger`,
+  `AgentRunner`, `RoutingObserver`); `ports/__init__.py` has the diagram.
 - `core.py`: the policy (`parse_config`, `route`, `run_with_escalation`). Pure.
 - `adapters/`: one file per production implementation (the `claude-code`, `command` and
   `anthropic-endpoint` kinds, the HTTP health contract, the filesystem profiler, `routing.json`, per-provider
-  slots, stderr logging). `DispatchReadiness` and `DispatchRunner` only adapt
+  slots, the run-history usage ledger for budgets, stderr logging). `DispatchReadiness` and `DispatchRunner` only adapt
   `dispatch.check_harness_ready` and `dispatch.run_agent`: gardener's harness choice and
   safety checks stay in `dispatch.py`.
 - `service.py`: `RoutingService`, the one entry point, with every port wired.

@@ -62,6 +62,12 @@ program it doesn't control, so the guarantees differ: the
 for changes to the clone, and every other mode is refused without
 a mode listed in `GARDENER_HARNESS_ALLOW_UNSCOPED`. See [HARNESSES.md](HARNESSES.md#safety).
 
+With [provider routing](HARNESSES.md#provider-routing) on, routing only
+chooses between harness configurations: every attempt goes through the
+same `run_agent` path and `MODE_SPECS`. An `anthropic-endpoint` provider
+is Claude Code with the same argv, so everything above applies to it
+unchanged; only its environment points it at another endpoint.
+
 ## `tend` mode, and the headless "ask the user" problem
 
 Every `<slug>-dev-loop` skill `tend` might dispatch is written to *stop and

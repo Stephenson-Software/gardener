@@ -96,8 +96,9 @@ reorders; `cmd_overnight` uses it only with a routing file and
 `--concurrency` > 1, and stops before its batch on an invalid routing
 file. Budgets against the real run history: a provider over `runs_per_day`
 is skipped and the next one runs, every provider over budget is refused
-*and* `blocked` (so `overnight` stops with the cursor withheld, and
-`_blocking_reason` names the budget), cache reads don't count toward a
+*and* `blocked` (the signal `overnight` stops its batch on), with the
+reason `cli._reason_for_text` gives (which `_blocking_reason` uses) naming
+the budget, cache reads don't count toward a
 token budget, and a routed result carries its token usage.
 Provenance: `provider`/`escalated_from` round-trip through sqlite
 and the hub wire format, an older db gains the columns with its rows
@@ -144,7 +145,9 @@ argv, a missing command is a `DispatchError` naming every place looked in
 and the `GARDENER_CLAUDE_LEAN=0` opt-out, the `--settings` JSON
 turns auto-memory off and excludes only CLAUDE.md files outside the clone,
 `GARDENER_CLAUDE_LEAN` defaults on and rejects unknown values; every mode
-with `Bash` but not the merge pattern gets the `gh pr merge` deny rule;
+with `Bash` but not the merge pattern gets the `gh pr merge` deny rule,
+lean on or off, while a merge-eligible `tend` gets no deny rule and keeps
+the merge pattern in `--allowedTools`; an `align` prompt is never inlined;
 and token usage is read from the JSON result (and a `command` harness's
 optional `usage`), with a missing or malformed `usage` recorded as unknown
 rather than failing the run; `tests/test_state.py`
@@ -245,8 +248,8 @@ isn't a known outcome would go uncounted in `repo_stats`),
 notifier, not `state.Run` construction), `cmd_align` and `cmd_tend` with
 clone/dispatch mocked (mode selection, `state.record_run`/`_notify_run`
 wiring, and exit codes), `cmd_status`'s own rendering (empty-history
-message, header/row formatting, long-summary truncation, over a real
-sqlite3 tmp-dir db), `cmd_tail_transcript`/`cmd_dashboard`'s argparse
+message, header/row formatting, long-summary truncation, a tokens column only when some listed run
+reported usage, over a real sqlite3 tmp-dir db), `cmd_tail_transcript`/`cmd_dashboard`'s argparse
 wiring and thin pass-through behavior (path/follow forwarded to
 `transcript.print_transcript`; port fallback and `state_dir` forwarded to
 `dashboard.find_free_port`/`run_server`), `cmd_allowlist` and `cmd_garden`
@@ -364,7 +367,13 @@ classification with the runner injected, so it never invokes `claude`.
 one SKIPPED alert and no dispatch for an unusable subscription, a flaky
 probe going ahead, a reset waited out with one PAUSED alert, one ABORTED
 alert (and no per-repo FAILED alerts) for a mid-run device-wide failure,
-and a mid-run usage limit re-dispatching the repo that hit it. The module
+and a mid-run usage limit re-dispatching the repo that hit it. Its
+spending caps are driven the same way: `--max-runs 2` stops the night after
+two dispatches at concurrency 1 and 3 with the cursor resuming after them,
+and `--max-tokens` stops once the runs recorded this run reach the cap
+(cache reads not counted), each naming the cap on stderr.
+`TestTokenReporting` pins `format_tokens`' units (`?` for unknown) and the
+`done in ...` usage summary, including a result without usage. The module
 fence patches `quota.probe` to answer "usable" for every other test.
 `tests/test_usage.py` covers usage reporting end to end against a
 loopback `http.server` started in the test (never the real trace
@@ -557,7 +566,8 @@ behind; `tests/test_dev_loop.py` covers `slugify_repo_name`/`skill_slug`
 and a name with nothing left raising), `has_dev_loop_skill` against a tmp
 commands dir (a broken symlink reads as absent; a user skill counts),
 the command resolver behind lean inlining (`find_command`'s user skill >
-user command > project skill > project command order, `render_command`
+user command > project skill > project command order, the project
+directories searched only when a clone is given, `render_command`
 stripping frontmatter including an overlay's `disable-model-invocation`,
 CRLF/BOM, unclosed frontmatter left alone, `$ARGUMENTS`/`$ARGUMENTS[n]`,
 `${CLAUDE_SKILL_DIR}`, shell injections left as text; `inline_command`

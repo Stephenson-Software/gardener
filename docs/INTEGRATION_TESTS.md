@@ -290,6 +290,8 @@ agent inspect` command, and that inspection works.
 | `GARDENER_IT_CONVENTIONS_URL` | a real conventions repo. Default: `integration/fixtures/conventions` |
 | `GARDENER_IT_PASSTHROUGH` | comma-separated `GARDENER_*` names (a trailing `*` allowed) the harness itself reads, e.g. `GARDENER_ORKET_*` |
 | `GARDENER_IT_KEEP=1` | keep each test's sandbox under `/tmp/gardener-it-*` for inspection |
+| `GARDENER_IT_CLAUDE_BIN` | the Claude Code executable for the Claude Code and write-mode tiers, set as the sandbox's `GARDENER_CLAUDE_BIN`. Default: `claude` on `PATH` |
+| `GARDENER_IT_MODEL` | the command-harness tier's model, passed as `GARDENER_HARNESS_MODEL` |
 
 ## Isolation
 
