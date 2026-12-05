@@ -219,6 +219,24 @@ class TestRepoStats(unittest.TestCase):
         self._record("owner/a", "error", "2026-07-01T00:00:00+00:00")
         self.assertEqual(state.repo_stats(db_path=self.db_path)["owner/a"].last_outcome, "error")
 
+    def test_last_outcome_is_the_newest_timestamp_even_when_pushed_late(self):
+        # A combined store receives an offline device's runs late, so the
+        # highest id is not the newest run. Interleaved with another repo
+        # so the per-repo partition is exercised too.
+        self._record("owner/a", "tend", "2026-07-03T00:00:00+00:00")
+        self._record("owner/b", "error", "2026-07-02T00:00:00+00:00")
+        self._record("owner/a", "error", "2026-07-01T00:00:00+00:00")
+        self._record("owner/b", "tend", "2026-07-01T00:00:00+00:00")
+        stats = state.repo_stats(db_path=self.db_path)
+        self.assertEqual(stats["owner/a"].last_outcome, "tend")
+        self.assertEqual(stats["owner/b"].last_outcome, "error")
+        self.assertEqual(stats["owner/b"].errors_since_success, 1)
+
+    def test_an_unreadable_timestamp_is_never_the_last_outcome(self):
+        self._record("owner/a", "tend", "2026-07-01T00:00:00+00:00")
+        self._record("owner/a", "error", "edited by hand")
+        self.assertEqual(state.repo_stats(db_path=self.db_path)["owner/a"].last_outcome, "tend")
+
     def test_null_costs_sum_to_zero_rather_than_none(self):
         self._record("owner/a", "tend", "2026-07-01T00:00:00+00:00", cost=None)
         stats = state.repo_stats(db_path=self.db_path)["owner/a"]
