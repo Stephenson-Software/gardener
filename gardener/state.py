@@ -768,10 +768,11 @@ def daily_stats(db_path: Optional[Path] = None, days: int = 14) -> list[DayStats
 def repo_stats(db_path: Optional[Path] = None) -> dict[str, RepoStats]:
     """All-time per-repo aggregates, keyed by `owner/repo`.
 
-    One GROUP BY over the whole `runs` table plus one lookup of each
-    repo's newest row — cheap enough for the dashboard's 4 s poll (the db
-    is a few hundred rows and grows by one per dispatch), and far cheaper
-    than pulling every run into Python to fold there.
+    One GROUP BY over the whole `runs` table plus two more single passes
+    (each repo's newest row, and its errors since its last success) —
+    cheap enough for the dashboard's 4 s poll at the ~10,000 rows a year
+    of nightly runs reaches, and far cheaper than pulling every run into
+    Python to fold there.
 
     Repos with no recorded run at all are simply absent from the result;
     it's the caller's job to decide what an untended garden member looks
@@ -804,14 +805,23 @@ def repo_stats(db_path: Optional[Path] = None) -> dict[str, RepoStats]:
         # row pushed last, not the run that finished last; then `id`,
         # because timestamps are second-resolution and two runs of a
         # concurrent batch recorded in the same second would tie.
+        #
+        # Both this and `since_success` below are one pass each over the
+        # table (a window function, a pre-grouped join). They used to be
+        # correlated subqueries, and with no index on `repo` each one
+        # rescanned the table per row: on a ~9,500-row history that was
+        # ~7 s of a single poll, near the page's 10 s fetch timeout, so a
+        # loaded box showed the dashboard as unreachable.
         latest = {
             r["repo"]: r["outcome"]
             for r in conn.execute(
                 f"""
-                SELECT repo, outcome FROM runs AS outer_runs
-                WHERE id = (
-                    SELECT id FROM runs WHERE repo = outer_runs.repo {NEWEST_FIRST} LIMIT 1
+                SELECT repo, outcome FROM (
+                    SELECT repo, outcome,
+                           ROW_NUMBER() OVER (PARTITION BY repo {NEWEST_FIRST}) AS rn
+                    FROM runs
                 )
+                WHERE rn = 1
                 """
             ).fetchall()
         }
@@ -823,15 +833,18 @@ def repo_stats(db_path: Optional[Path] = None) -> dict[str, RepoStats]:
             r["repo"]: r["n"]
             for r in conn.execute(
                 f"""
-                SELECT repo, COUNT(*) AS n FROM runs AS outer_runs
-                WHERE outcome = ?
-                  AND timestamp > COALESCE(
-                      (SELECT MAX(timestamp) FROM runs
-                       WHERE repo = outer_runs.repo AND outcome IN ({placeholders})),
-                      '')
-                GROUP BY repo
+                WITH last_success AS (
+                    SELECT repo, MAX(timestamp) AS at FROM runs
+                    WHERE outcome IN ({placeholders})
+                    GROUP BY repo
+                )
+                SELECT runs.repo AS repo, COUNT(*) AS n
+                FROM runs LEFT JOIN last_success ON last_success.repo = runs.repo
+                WHERE runs.outcome = ?
+                  AND runs.timestamp > COALESCE(last_success.at, '')
+                GROUP BY runs.repo
                 """,
-                (ERROR_OUTCOME, *successes),
+                (*successes, ERROR_OUTCOME),
             ).fetchall()
         }
     return {
