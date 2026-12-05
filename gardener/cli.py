@@ -3043,9 +3043,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     overnight_parser.add_argument(
         "--max-tokens", dest="max_tokens", type=positive_count, default=None,
-        help="Stop starting new repos once runs recorded this run have used this many tokens "
-             "(input + output + cache writes; default: no cap). A batch already started "
-             "finishes, so this can be overshot by one batch",
+        help="Stop starting new repos once every run recorded on this device since this "
+             "overnight began dispatching has used this many tokens between them, including "
+             "a manual tend running alongside it (input + output + cache writes; default: "
+             "no cap). A batch already started finishes, so this can be overshot by one batch",
     )
     overnight_parser.add_argument("--garden-file", dest="garden_file", type=Path, default=None, help=argparse.SUPPRESS)
     overnight_parser.add_argument("--cursor-file", dest="cursor_file", type=Path, default=None, help=argparse.SUPPRESS)

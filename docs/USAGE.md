@@ -476,10 +476,13 @@ Three ways to bound what gardener spends, all optional:
 
 - `overnight --max-runs N` stops starting new repos once `N` have been
   dispatched this run.
-- `overnight --max-tokens N` stops starting new repos once the runs
-  recorded since this `overnight` started have used `N` tokens (input +
-  output + cache writes). A batch already started finishes, so with
-  `--concurrency` above 1 it can go over by one batch.
+- `overnight --max-tokens N` stops starting new repos once every run
+  recorded on this device since this `overnight` began dispatching has
+  used `N` tokens between them (input + output + cache writes). That
+  includes a manual `tend` (or another `overnight`) finishing on the same
+  device alongside it, not only this night's own repos. A batch already
+  started finishes, so with `--concurrency` above 1 it can go over by one
+  batch.
 - With provider routing, a provider's `budget` in `routing.json`
   (`runs_per_day`, `tokens_per_week`, ...) takes it out of rotation while
   it's used up; see [HARNESSES.md's "Budgets"](HARNESSES.md#budgets).
