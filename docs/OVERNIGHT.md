@@ -301,15 +301,30 @@ device-local knowledge that quietly disappears:
 #!/usr/bin/env bash
 set -uo pipefail
 export PATH="/root/.local/bin:$PATH"
-GARDENER_BIN="/root/.venvs/gardener/bin/gardener"
+GARDENER_BIN="${GARDENER_BIN:-/root/.venvs/gardener/bin/gardener}"
 HOURS="${GARDENER_OVERNIGHT_HOURS:-8}"
 CONCURRENCY="${GARDENER_OVERNIGHT_CONCURRENCY:-4}"
 STRATEGY="${GARDENER_OVERNIGHT_STRATEGY:-parpt}"
-"$GARDENER_BIN" overnight --hours "$HOURS" --concurrency "$CONCURRENCY" --strategy "$STRATEGY"
+ARGS=(overnight --hours "$HOURS" --concurrency "$CONCURRENCY" --strategy "$STRATEGY")
+if [ -n "${GARDENER_OVERNIGHT_MAX_RUNS:-}" ]; then ARGS+=(--max-runs "$GARDENER_OVERNIGHT_MAX_RUNS"); fi
+if [ -n "${GARDENER_OVERNIGHT_MAX_TOKENS:-}" ]; then ARGS+=(--max-tokens "$GARDENER_OVERNIGHT_MAX_TOKENS"); fi
+"$GARDENER_BIN" "${ARGS[@]}"
 ```
 
-All three knobs are env-overridable so a single night can be re-tuned from
-the Task Scheduler action without editing tracked code. The strategy
+Every knob is env-overridable so a single night can be re-tuned from
+the Task Scheduler action without editing tracked code:
+
+| Variable | Passed as | When unset or empty |
+|---|---|---|
+| `GARDENER_OVERNIGHT_HOURS` | `--hours` | `8` |
+| `GARDENER_OVERNIGHT_CONCURRENCY` | `--concurrency` | `4` |
+| `GARDENER_OVERNIGHT_STRATEGY` | `--strategy` | `parpt` |
+| `GARDENER_OVERNIGHT_MAX_RUNS` | `--max-runs` ([Spending caps](#spending-caps)) | not passed: no run cap |
+| `GARDENER_OVERNIGHT_MAX_TOKENS` | `--max-tokens` ([Spending caps](#spending-caps)) | not passed: no token cap |
+| `GARDENER_BIN` | the `gardener` executable to run | `/root/.venvs/gardener/bin/gardener` |
+
+`gardener overnight` has no flag that limits which mode it dispatches:
+every repo gets a `tend` run, so there is no mode setting to pass through. The strategy
 default here is `parpt` (tend in Parpt RICE order, scoring a few
 never-scored/stale repos first — see the strategy list above) rather than
 `cmd_overnight`'s own `random`: Parpt scores need a `gardener score`
@@ -509,10 +524,15 @@ before the time budget:
 
 - `--max-runs N`: `N` repos dispatched this run (a lock-skipped repo
   doesn't count). A batch is cut short so it can't go past `N`.
-- `--max-tokens N`: the runs recorded since this `overnight` started have
-  used `N` tokens (input + output + cache writes; see
+- `--max-tokens N`: every run recorded in this device's run history since
+  this `overnight` began dispatching has used `N` tokens between them
+  (input + output + cache writes; see
   [HARNESSES.md's "Token accounting"](HARNESSES.md#token-accounting)). A
   batch already started finishes, so this can be overshot by one batch.
+  It counts what the device's store records, not only this night's own
+  dispatches: a manual `gardener tend` (or a second `overnight`) that
+  finishes on the same device while this one runs counts toward the cap
+  too.
 
 Either one ends the night like the time budget does: `gardener: overnight
 stopping — --max-runs 6 reached (6 dispatched)`, the resume cursor

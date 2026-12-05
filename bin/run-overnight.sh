@@ -36,9 +36,12 @@ set -uo pipefail
 
 export PATH="/root/.local/bin:$PATH"
 
-GARDENER_BIN="/root/.venvs/gardener/bin/gardener"
+GARDENER_BIN="${GARDENER_BIN:-/root/.venvs/gardener/bin/gardener}"
 HOURS="${GARDENER_OVERNIGHT_HOURS:-8}"
 CONCURRENCY="${GARDENER_OVERNIGHT_CONCURRENCY:-4}"
 STRATEGY="${GARDENER_OVERNIGHT_STRATEGY:-parpt}"
+ARGS=(overnight --hours "$HOURS" --concurrency "$CONCURRENCY" --strategy "$STRATEGY")
+if [ -n "${GARDENER_OVERNIGHT_MAX_RUNS:-}" ]; then ARGS+=(--max-runs "$GARDENER_OVERNIGHT_MAX_RUNS"); fi
+if [ -n "${GARDENER_OVERNIGHT_MAX_TOKENS:-}" ]; then ARGS+=(--max-tokens "$GARDENER_OVERNIGHT_MAX_TOKENS"); fi
 
-"$GARDENER_BIN" overnight --hours "$HOURS" --concurrency "$CONCURRENCY" --strategy "$STRATEGY"
+"$GARDENER_BIN" "${ARGS[@]}"
