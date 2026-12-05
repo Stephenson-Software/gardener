@@ -301,6 +301,21 @@ a candidate to approve, the same structural-absence mechanism as every
 other excluded tool in this file, not an instruction asking the model to
 refrain.
 
+Leaving it out of `--allowedTools` is not the whole story, though: the
+operator's own permission allow rules (`~/.claude/settings.json`) are
+merged into a headless session's pre-approved set as well. Confirmed by
+hand (Claude Code 2.1.337, a localhost stand-in for the API that answered
+with one `Bash` tool call): with a user-level allow rule for a `touch`
+pattern and `--allowedTools "Bash(git *)"`, the `touch` ran with zero
+`permission_denials`; the same run with `--setting-sources project,local`,
+or with no such user rule, was denied. An operator who allows
+`Bash(gh pr merge *)` for their own interactive work would therefore
+pre-approve merges in every dispatched run, allow-list or not. So every
+spec that has `Bash` but not `MERGE_ALLOWED_TOOL` is also given
+`--disallowedTools "Bash(gh pr merge *)"` (`_build_invocation`): a deny
+rule beats any allow rule (confirmed the same way: the user-allowed
+`touch` was denied once it was also in `--disallowedTools`).
+
 ## Live transcript visibility
 
 `run_claude` below still dispatches via one blocking call, exactly as
@@ -823,6 +838,11 @@ def _build_invocation(
     ]
     if spec.allowed_tools:
         argv += ["--allowedTools", " ".join(spec.allowed_tools)]
+    # An operator's own allow rules are merged in too, so withholding the
+    # merge pattern above is not enough on its own (module docstring,
+    # "Merge allow-list"); a deny rule beats any allow rule.
+    if "Bash" in spec.tools and MERGE_ALLOWED_TOOL not in spec.allowed_tools:
+        argv += ["--disallowedTools", MERGE_ALLOWED_TOOL]
     for d in add_dirs:
         argv += ["--add-dir", str(d)]
     if model:

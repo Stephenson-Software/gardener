@@ -31,6 +31,17 @@ layers (see the full writeup in `dispatch.py`'s module docstring):
 so a dispatched run never inherits whatever MCP servers (Gmail, Drive,
 Calendar, ...) happen to be configured for the invoking user.
 
+The invoking user's own permission allow rules (`~/.claude/settings.json`)
+are merged into what `--allowedTools` pre-approves. Confirmed against a
+localhost stand-in for the API that answered with one `Bash` call: with a
+user-level allow rule for that command and `--allowedTools "Bash(git *)"`,
+the command ran with no denial; without the rule, or with
+`--setting-sources project,local`, it was denied. So every mode whose spec
+has `Bash` but not `Bash(gh pr merge *)` also gets
+`--disallowedTools "Bash(gh pr merge *)"`. A deny rule beats any allow
+rule (confirmed the same way), so a user who allows merges for their own
+interactive work can't hand that to a dispatched run.
+
 Everything above is how gardener scopes **Claude Code**, the default
 agent harness. On the `command` harness gardener hands the same spec to a
 program it doesn't control, so the guarantees differ: the
@@ -106,7 +117,10 @@ alone leaves the pattern out of the argv gardener builds entirely — under
 `--permission-mode default` with nobody to approve an unlisted tool call,
 an attempted `gh pr merge` in that case is auto-denied the same way any
 other out-of-scope Bash call is (confirmed general mechanism, see point 2
-in the layer list above) — not merely discouraged in the prompt.
+in the layer list above) — not merely discouraged in the prompt. Since a
+user-level allow rule could otherwise still pre-approve it, a run that isn't
+merge-eligible is also passed `--disallowedTools "Bash(gh pr merge *)"`
+(see above).
 
 ## Why synchronous dispatch, not `--bg`
 

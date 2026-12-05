@@ -1258,3 +1258,28 @@ class TestClaudeBinInArgv(unittest.TestCase):
         argv = _build_invocation(Mode.REPORT, "p", [], claude_bin="/opt/claude/bin/claude")
         self.assertEqual(argv[0], "/opt/claude/bin/claude")
         self.assertEqual(_build_invocation(Mode.REPORT, "p", [])[0], "claude")
+
+
+class TestMergeDenyRule(unittest.TestCase):
+    """An operator's own allow rules are merged into a headless run's
+    pre-approved set (module docstring, "Merge allow-list"), so a spec that
+    has Bash but not the merge pattern also denies it outright."""
+
+    def _denied(self, argv):
+        return argv[argv.index("--disallowedTools") + 1] if "--disallowedTools" in argv else None
+
+    def test_every_bash_mode_without_merge_denies_it(self):
+        specs = dict(MODE_SPECS)
+        specs[Mode.TEND] = tend_mode_spec(False)
+        for mode, spec in specs.items():
+            with self.subTest(mode=mode):
+                argv = _build_invocation(mode, "p", [], mode_spec=spec)
+                if "Bash" in spec.tools:
+                    self.assertEqual(self._denied(argv), MERGE_ALLOWED_TOOL)
+                else:
+                    self.assertIsNone(self._denied(argv))
+
+    def test_merge_eligible_tend_is_not_denied(self):
+        argv = _build_invocation(Mode.TEND, "p", [], mode_spec=tend_mode_spec(True))
+        self.assertIsNone(self._denied(argv))
+        self.assertIn(MERGE_ALLOWED_TOOL, argv[argv.index("--allowedTools") + 1])
