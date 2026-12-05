@@ -251,7 +251,11 @@ wiring and thin pass-through behavior (path/follow forwarded to
 `transcript.print_transcript`; port fallback and `state_dir` forwarded to
 `dashboard.find_free_port`/`run_server`), `cmd_allowlist` and `cmd_garden`
 (their structurally-identical list/add/remove branches, over the merge
-allow-list and the garden respectively), `fetch_open_issue_count`/`fetch_issue_counts`
+allow-list and the garden respectively, plus the membership alert each
+real change fires with `gardener.cli.notify.default_notifier` patched:
+`allowlist add` at WARNING, every other change at INFO with the new list
+size in the message, silence for a no-op or `list`, and a raising notifier
+leaving the exit code 0 and the change written), `fetch_open_issue_count`/`fetch_issue_counts`
 (the `issue-count` strategy's `gh`-calling side) with `_run` mocked the
 same way `find_orphaned_pr`'s own tests are — those also run against a
 real tmp-dir sqlite3 db for the hand-off filter (a marked PR created before

@@ -1466,6 +1466,12 @@ class TestCmdGarden(unittest.TestCase):
     def setUp(self):
         self._tmpdir = tempfile.TemporaryDirectory()
         self.path = Path(self._tmpdir.name) / "garden.json"
+        # A real membership change now notifies (issue #154); never let it
+        # reach the operator's real Discord.
+        patcher = patch("gardener.cli.notify.default_notifier")
+        self.mock_default_notifier = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.mock_notifier = self.mock_default_notifier.return_value
 
     def tearDown(self):
         self._tmpdir.cleanup()
@@ -1489,6 +1495,49 @@ class TestCmdGarden(unittest.TestCase):
             cmd_garden(remove_args)
         self.assertEqual(garden.list_garden(path=self.path), [])
 
+    def _run(self, action, repo="owner/name"):
+        args = argparse.Namespace(garden_action=action, repo=repo, garden_file=self.path)
+        with patch("sys.stdout", new=io.StringIO()):
+            return cmd_garden(args)
+
+    def test_add_notifies_at_info_with_repo_and_new_size(self):
+        garden.add("owner/other", path=self.path)
+        self._run("add")
+        self.mock_notifier.notify.assert_called_once()
+        title, message, level = self.mock_notifier.notify.call_args.args
+        self.assertEqual(level, notify.Level.INFO)
+        self.assertIn("owner/name", title)
+        self.assertIn("added", title)
+        self.assertIn("garden size: 2 repos", message)
+
+    def test_remove_notifies_at_info_with_new_size(self):
+        garden.add("owner/name", path=self.path)
+        self._run("remove")
+        self.mock_notifier.notify.assert_called_once()
+        title, message, level = self.mock_notifier.notify.call_args.args
+        self.assertEqual(level, notify.Level.INFO)
+        self.assertIn("removed", title)
+        self.assertIn("garden size: 0 repos", message)
+
+    def test_noop_add_and_remove_stay_silent(self):
+        garden.add("owner/name", path=self.path)
+        self._run("add")
+        self._run("remove", repo="owner/absent")
+        self.mock_notifier.notify.assert_not_called()
+
+    def test_list_stays_silent(self):
+        with redirect_stderr(io.StringIO()):
+            self._run("list")
+        self.mock_notifier.notify.assert_not_called()
+
+    def test_notifier_failure_keeps_exit_code_zero_and_the_change(self):
+        self.mock_notifier.notify.side_effect = RuntimeError("webhook 500")
+        with redirect_stderr(io.StringIO()) as err:
+            code = self._run("add")
+        self.assertEqual(code, 0)
+        self.assertEqual(garden.list_garden(path=self.path), ["owner/name"])
+        self.assertIn("notification failed (non-fatal)", err.getvalue())
+
 
 class TestCmdAllowlist(unittest.TestCase):
     """Mirrors TestCmdGarden — cmd_allowlist and cmd_garden are structurally
@@ -1498,6 +1547,10 @@ class TestCmdAllowlist(unittest.TestCase):
     def setUp(self):
         self._tmpdir = tempfile.TemporaryDirectory()
         self.path = Path(self._tmpdir.name) / "merge_allowlist.json"
+        patcher = patch("gardener.cli.notify.default_notifier")
+        self.mock_default_notifier = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.mock_notifier = self.mock_default_notifier.return_value
 
     def tearDown(self):
         self._tmpdir.cleanup()
@@ -1520,6 +1573,42 @@ class TestCmdAllowlist(unittest.TestCase):
         with patch("sys.stdout", new=io.StringIO()):
             cmd_allowlist(remove_args)
         self.assertEqual(merge_allowlist.list_allowed(path=self.path), [])
+
+    def _run(self, action, repo="owner/name"):
+        args = argparse.Namespace(allowlist_action=action, repo=repo, allowlist_path=self.path)
+        with patch("sys.stdout", new=io.StringIO()):
+            return cmd_allowlist(args)
+
+    def test_add_notifies_at_warning_since_it_widens_unattended_merges(self):
+        self._run("add")
+        self.mock_notifier.notify.assert_called_once()
+        title, message, level = self.mock_notifier.notify.call_args.args
+        self.assertEqual(level, notify.Level.WARNING)
+        self.assertIn("merge allow-list", title)
+        self.assertIn("owner/name", title)
+        self.assertIn("merge allow-list size: 1 repo", message)
+
+    def test_remove_notifies_at_info_since_it_only_narrows(self):
+        merge_allowlist.add("owner/name", path=self.path)
+        self._run("remove")
+        self.mock_notifier.notify.assert_called_once()
+        title, _message, level = self.mock_notifier.notify.call_args.args
+        self.assertEqual(level, notify.Level.INFO)
+        self.assertIn("removed", title)
+
+    def test_noop_add_and_remove_stay_silent(self):
+        merge_allowlist.add("owner/name", path=self.path)
+        self._run("add")
+        self._run("remove", repo="owner/absent")
+        self.mock_notifier.notify.assert_not_called()
+
+    def test_notifier_failure_keeps_exit_code_zero_and_the_change(self):
+        self.mock_default_notifier.side_effect = RuntimeError("bad notify.env")
+        with redirect_stderr(io.StringIO()) as err:
+            code = self._run("add")
+        self.assertEqual(code, 0)
+        self.assertEqual(merge_allowlist.list_allowed(path=self.path), ["owner/name"])
+        self.assertIn("notification failed (non-fatal)", err.getvalue())
 
 
 class TestCmdStatus(unittest.TestCase):
