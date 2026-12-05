@@ -944,6 +944,39 @@ def _provenance(result) -> dict:
     }
 
 
+def _token_fields(result) -> dict:
+    """The run-record token counts from `result` (`DispatchResult`'s
+    `input_tokens` & co.), None for any the harness didn't report. Read
+    defensively like `_provenance`, for the same stand-in results."""
+    out = {}
+    for name in state.TOKEN_COLUMNS:
+        value = getattr(result, name, None)
+        out[name] = value if isinstance(value, int) and not isinstance(value, bool) else None
+    return out
+
+
+def format_tokens(n: Optional[int]) -> str:
+    """`1234567` -> `1.23M`, `5400` -> `5.4k`, None -> `?`."""
+    if n is None:
+        return "?"
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.2f}M"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}k"
+    return str(n)
+
+
+def _usage_summary(result) -> str:
+    """`, tokens=12.3k in/1.2k out (cache 400.0k read, 8.0k written)` for the
+    `done in` line, or "" when the harness reported no usage."""
+    t = _token_fields(result)
+    if all(v is None for v in t.values()):
+        return ""
+    return (f", tokens={format_tokens(t['input_tokens'])} in/{format_tokens(t['output_tokens'])} out "
+            f"(cache {format_tokens(t['cache_read_tokens'])} read, "
+            f"{format_tokens(t['cache_write_tokens'])} written)")
+
+
 def _provenance_line(run: state.Run) -> str:
     """`provider: x (escalated from y:tempfail)`, or "" for an unrouted run."""
     if not run.provider:
@@ -1128,6 +1161,7 @@ def cmd_align(args: argparse.Namespace) -> int:
         cost_usd=result.cost_usd,
         claude_session_id=result.session_id,
         **_provenance(result),
+        **_token_fields(result),
     )
     _record_and_notify(completed_run, args.state_db)
 
@@ -1135,7 +1169,8 @@ def cmd_align(args: argparse.Namespace) -> int:
     print("", file=sys.stderr)
     print(
         f"gardener: done in {result.duration_ms}ms, "
-        f"cost=${result.cost_usd if result.cost_usd is not None else '?'}, "
+        f"cost=${result.cost_usd if result.cost_usd is not None else '?'}"
+        f"{_usage_summary(result)}, "
         f"denials={len(result.permission_denials)}, ok={result.ok}",
         file=sys.stderr,
     )
@@ -1302,6 +1337,7 @@ def _run_tend_dispatch(args: argparse.Namespace) -> TendResult:
                     cost_usd=create_result.cost_usd,
                     claude_session_id=create_result.session_id,
                     **_provenance(create_result),
+                    **_token_fields(create_result),
                 )
                 _safe_record_run(create_run, args.state_db)
                 if not create_result.ok or not dev_loop.has_dev_loop_skill(slug):
@@ -1397,6 +1433,7 @@ def _run_tend_dispatch(args: argparse.Namespace) -> TendResult:
         cost_usd=result.cost_usd,
         claude_session_id=result.session_id,
         **_provenance(result),
+        **_token_fields(result),
     )
     _record_and_notify(
         completed_run,
@@ -1415,7 +1452,8 @@ def _run_tend_dispatch(args: argparse.Namespace) -> TendResult:
     print("", file=sys.stderr)
     print(
         f"gardener: done in {result.duration_ms}ms, "
-        f"cost=${result.cost_usd if result.cost_usd is not None else '?'}, "
+        f"cost=${result.cost_usd if result.cost_usd is not None else '?'}"
+        f"{_usage_summary(result)}, "
         f"denials={len(result.permission_denials)}, ok={result.ok}",
         file=sys.stderr,
     )
@@ -2322,8 +2360,11 @@ def cmd_status(args: argparse.Namespace) -> int:
     # exactly what it always was.
     routed = any(r.provider for r in runs)
     provider_col = f"{'provider':<14} " if routed else ""
+    # Likewise only when some listed run reported token usage.
+    counted = any(r.counted_tokens is not None for r in runs)
+    tokens_col = f"{'tokens':>8} " if counted else ""
     header = (f"{'timestamp':<20} {device_col}{'repo':<32} {'mode':<11} {'outcome':<10} "
-              f"{provider_col}summary")
+              f"{provider_col}{tokens_col}summary")
     print(header)
     print("-" * len(header))
     for r in runs:
@@ -2335,7 +2376,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         if routed:
             name = (r.provider or "—") + ("*" if r.escalated_from else "")
             provider = f"{name:<14} "
-        print(f"{r.timestamp:<20} {device}{r.repo:<32} {r.mode:<11} {r.outcome:<10} {provider}{summary}")
+        tokens = f"{format_tokens(r.counted_tokens) if r.counted_tokens is not None else '—':>8} " if counted else ""
+        print(f"{r.timestamp:<20} {device}{r.repo:<32} {r.mode:<11} {r.outcome:<10} {provider}{tokens}{summary}")
     if routed and any(r.escalated_from for r in runs):
         print("* escalated to this provider after an earlier one failed")
     return 0

@@ -857,6 +857,40 @@ class DispatchResult:
     # as `name:trigger`, in order. Both empty on an unrouted run.
     provider: Optional[str] = None
     escalated_from: tuple = ()
+    # Token usage from `claude -p --output-format json`'s `usage` object,
+    # None where the harness reported none (a `command` harness, a timeout,
+    # a run that died before printing JSON). See `usage_tokens`.
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cache_read_tokens: Optional[int] = None
+    cache_write_tokens: Optional[int] = None
+
+
+#: `DispatchResult` field -> key in Claude Code's JSON `usage` object (the
+#: Messages API's own names).
+USAGE_KEYS = {
+    "input_tokens": "input_tokens",
+    "output_tokens": "output_tokens",
+    "cache_read_tokens": "cache_read_input_tokens",
+    "cache_write_tokens": "cache_creation_input_tokens",
+}
+
+
+def usage_tokens(parsed) -> dict:
+    """The four token counts from a result envelope's `usage`, as
+    `DispatchResult` keyword arguments. Tolerant by design: a missing or
+    malformed `usage` (an older `claude`, a wrapper that prints its own
+    JSON) gives None for that count, never an error — accounting must not
+    be able to fail a run."""
+    usage = parsed.get("usage") if isinstance(parsed, dict) else None
+    if not isinstance(usage, dict):
+        usage = {}
+    out = {}
+    for field_name, key in USAGE_KEYS.items():
+        value = usage.get(key)
+        ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        out[field_name] = value if ok else None
+    return out
 
 
 def _check_permission_mode(spec: ModeSpec) -> None:
@@ -1302,6 +1336,7 @@ def _run_claude_once(
         # Guarded on `not ok` deliberately — see `looks_like_auth_failure`.
         auth_failed=(not ok) and looks_like_auth_failure(result_text, proc.stderr or ""),
         blocked=(not ok) and is_device_global_failure(result_text, proc.stderr or ""),
+        **usage_tokens(parsed),
     )
 
 
@@ -1819,6 +1854,9 @@ def run_command_harness(
         is_error=is_error,
         blocked=(not ok) and (declared_blocked or is_device_global_failure(result_text, stderr)),
         failure_reason=failure_reason,
+        # Optional in the contract: a command that prints Claude Code's
+        # `usage` object gets its tokens counted; one that doesn't, None.
+        **usage_tokens(parsed),
     )
 
 

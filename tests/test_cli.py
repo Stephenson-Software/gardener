@@ -1565,6 +1565,20 @@ class TestCmdStatus(unittest.TestCase):
         self.assertIn("pr_opened", output)
         self.assertIn("opened a PR", output)
 
+    def test_tokens_column_only_when_some_run_reported_usage(self):
+        state.record_run(state.Run(repo="owner/name", mode="tend", outcome="tend",
+                                   timestamp=state.now_iso()), db_path=self.state_db)
+        with patch("sys.stdout", new=io.StringIO()) as out:
+            cmd_status(self._args())
+        self.assertNotIn("tokens", out.getvalue())
+        state.record_run(state.Run(repo="owner/name", mode="tend", outcome="tend", timestamp=state.now_iso(),
+                                   input_tokens=1200, output_tokens=300, cache_read_tokens=10**6),
+                         db_path=self.state_db)
+        with patch("sys.stdout", new=io.StringIO()) as out:
+            cmd_status(self._args())
+        self.assertIn("tokens", out.getvalue())
+        self.assertIn("1.5k", out.getvalue())
+
     def test_long_summary_is_truncated_with_an_ellipsis(self):
         long_summary = "x" * 100
         run = state.Run(
@@ -4511,6 +4525,22 @@ class TestSessionCommands(unittest.TestCase):
         mock_stop.assert_not_called()
         self.assertIn("unknown signal", err.getvalue())
 
+
+
+class TestTokenReporting(unittest.TestCase):
+    def test_format_tokens(self):
+        self.assertEqual([cli.format_tokens(n) for n in (None, 0, 999, 5400, 1_234_567)],
+                         ["?", "0", "999", "5.4k", "1.23M"])
+
+    def test_token_fields_tolerate_results_without_usage(self):
+        self.assertEqual(set(cli._token_fields(object()).values()), {None})
+        self.assertEqual(cli._usage_summary(object()), "")
+
+    def test_usage_summary_names_every_count(self):
+        r = SimpleNamespace(input_tokens=12, output_tokens=1200, cache_read_tokens=400_000,
+                            cache_write_tokens=None)
+        self.assertEqual(cli._usage_summary(r),
+                         ", tokens=12 in/1.2k out (cache 400.0k read, ? written)")
 
 
 if __name__ == "__main__":

@@ -134,14 +134,22 @@ argv, a missing command is a `DispatchError` naming every place looked in
 and the `GARDENER_CLAUDE_LEAN=0` opt-out, the `--settings` JSON
 turns auto-memory off and excludes only CLAUDE.md files outside the clone,
 `GARDENER_CLAUDE_LEAN` defaults on and rejects unknown values; every mode
-with `Bash` but not the merge pattern gets the `gh pr merge` deny rule; `tests/test_state.py`
+with `Bash` but not the merge pattern gets the `gh pr merge` deny rule;
+and token usage is read from the JSON result (and a `command` harness's
+optional `usage`), with a missing or malformed `usage` recorded as unknown
+rather than failing the run; `tests/test_state.py`
 also pins the `GARDENER_STATE_DIR` contract across every module that
 resolves it — `state.py`, `garden.py`, `merge_allowlist.py`,
 `overnight.py`, `notify.py`, `run_log.py`, `repo_lock.py`, and
 `sessions.py` each carry their own private copy of that resolution, so one
 test asserts all nine helpers land under the override and another that they all fall back to
 `~/.local/state/gardener`, filenames asserted verbatim so a rename that
-would orphan a deployed box's on-disk state is caught too.
+would orphan a deployed box's on-disk state is caught too. Its token-accounting tests
+round-trip the four token columns, add them to a pre-routing db without
+touching its rows (readers on the unmigrated db still work, reporting 0),
+sum counted tokens (cache reads excluded) per session and per day, and pin
+`provider_usage`: only that provider, only inside the window, a run with no
+usage still counted as a run.
 `TestDeviceIdentityMigration` builds a db with the pre-RFC-0007 schema
 verbatim and asserts the migration adds `run_uuid`/`device`/`pushed_at`
 without changing any existing row, gives legacy rows deterministic uuids,
@@ -462,7 +470,9 @@ device side: `hub.env`/env precedence, the outbox draining oldest first
 in batches, the dispatch-path deadline leaving the rest queued, an
 unreachable hub never raising and keeping the run queued, recording a run
 pushing it through `cli._safe_record_run`, `hub sync` backfilling a
-pre-RFC-0007 history and being a no-op the second time, and
+pre-RFC-0007 history and being a no-op the second time, the token counts
+round-tripping on the wire while a push without them is still accepted and
+a negative, non-numeric or infinite count is refused, and
 (`TestUnusableHub`, against a loopback stand-in for a misconfigured proxy)
 a scheme-less URL, an unsendable token, a truncated answer, or a 200 that
 isn't the JSON object expected all arriving as a `HubError` with the token

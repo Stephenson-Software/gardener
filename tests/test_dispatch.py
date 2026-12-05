@@ -1462,6 +1462,40 @@ class TestLeanCommandInlining(unittest.TestCase):
         self.assertIn("--disable-slash-commands", mock_run.call_args.args[0])
 
 
+class TestUsageTokens(unittest.TestCase):
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_usage_is_recorded_from_the_json_result(self, mock_run, _which):
+        mock_run.return_value = _fake_completed({
+            "result": "ok", "is_error": False,
+            "usage": {"input_tokens": 12, "output_tokens": 340, "cache_read_input_tokens": 90000,
+                      "cache_creation_input_tokens": 7000},
+        })
+        r = run_claude(Mode.REPORT, "p", Path("/tmp"))
+        self.assertEqual((r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens),
+                         (12, 340, 90000, 7000))
+
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_missing_or_malformed_usage_is_none_not_an_error(self, mock_run, _which):
+        for usage in (None, "lots", {"input_tokens": "12", "output_tokens": -1, "cache_read_input_tokens": True}):
+            with self.subTest(usage=usage):
+                body = {"result": "ok", "is_error": False}
+                if usage is not None:
+                    body["usage"] = usage
+                mock_run.return_value = _fake_completed(body)
+                r = run_claude(Mode.REPORT, "p", Path("/tmp"))
+                self.assertTrue(r.ok)
+                self.assertEqual((r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens),
+                                 (None, None, None, None))
+
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_no_json_means_no_usage(self, mock_run, _which):
+        mock_run.return_value = subprocess.CompletedProcess(["claude"], 1, "not json", "boom")
+        self.assertIsNone(run_claude(Mode.REPORT, "p", Path("/tmp")).input_tokens)
+
+
 class TestLeanSetting(unittest.TestCase):
     def test_lean_defaults_on(self):
         self.assertTrue(load_harness_config(env={}, config_path=_NO_SETTINGS_FILE).lean)
@@ -1481,3 +1515,14 @@ class TestLeanSetting(unittest.TestCase):
     def test_run_agent_passes_the_setting(self, mock_run_claude):
         run_agent(Mode.REPORT, "p", Path("/tmp"), harness_config=HarnessConfig(lean=False))
         self.assertIs(mock_run_claude.call_args.kwargs["lean"], False)
+
+
+class TestCommandHarnessUsage(unittest.TestCase):
+    def test_optional_usage_is_read_from_the_contract_json(self):
+        body = json.dumps({"result": "ok", "usage": {"input_tokens": 5, "output_tokens": 6}})
+        done = subprocess.CompletedProcess(["agent"], 0, body, "")
+        config = HarnessConfig(Harness.COMMAND, (sys.executable,))
+        r = dispatch.run_command_harness(
+            Mode.REPORT, "p", Path("/tmp"), config, run_fn=lambda *a, **k: done,
+        )
+        self.assertEqual((r.input_tokens, r.output_tokens, r.cache_read_tokens), (5, 6, None))

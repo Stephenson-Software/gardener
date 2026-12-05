@@ -154,6 +154,18 @@ first request went from 24,354 to 111,500 chars for the same reason: an
 85 KB command that the run, which has no `Skill` tool, previously had no
 way to load other than reading the file itself.
 
+## Token accounting
+
+Each run records the token counts Claude Code's JSON result reports
+(`usage`: input, output, cache reads, cache writes), as four columns added
+to the `runs` table. A `command` harness may print the same `usage` object
+(see the contract above); without one the counts are recorded as unknown.
+Where a single number is needed (`gardener status`, the dashboard) it is
+**input + output + cache writes**. Cache
+reads are shown but not counted: they re-read context an earlier turn
+already paid to write, cost a tenth of an input token, and in a long run
+add up to millions, which would swamp every other number.
+
 ## The command contract
 
 For each dispatch gardener runs `GARDENER_HARNESS_COMMAND` once and waits
@@ -191,13 +203,17 @@ the repo is on the merge allow-list: the same rule that decides whether
   "session_id": "anything that identifies the run on your side",
   "total_cost_usd": 0,
   "permission_denials": [],
-  "blocked": false
+  "blocked": false,
+  "usage": {"input_tokens": 0, "output_tokens": 0,
+            "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
 }
 ```
 
 Only `result` is required. `session_id` is stored where Claude Code's
 session id would be, so put something there you can find the run by
-later (an Orket run id, a ledger path).
+later (an Orket run id, a ledger path). `usage` is optional: each count
+present as a non-negative whole number is recorded with the run (see
+"Token accounting" below), and a missing one is recorded as unknown.
 
 Some failures say nothing about the repo and will hit every repo in an
 `overnight` batch the same way: a model server that's down, a missing
@@ -318,7 +334,7 @@ any listed run has one, Discord alerts add a `provider:` line, and the hub
 carries both fields. The cost of a `free` provider's run is recorded as
 unknown, not Claude Code's figure: Claude Code prices every run as if a
 Claude model served it, so a run through a local model reports a price
-nobody paid. Only the final attempt's cost and duration are recorded.
+nobody paid. Only the final attempt's cost, duration and tokens are recorded.
 
 **Concurrency.** Each attempt holds a slot of its provider's
 `concurrency`, so `overnight --concurrency 2` never sends two runs at once

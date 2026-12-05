@@ -839,3 +839,77 @@ class TestDeviceIdentityMigration(unittest.TestCase):
                         timestamp="2026-09-25T01:00:00+00:00")
         state.record_run(run, db_path=self.db_path)
         self.assertEqual(state.repo_stats(db_path=self.db_path)["owner/a"].last_outcome, "error")
+
+
+class TestTokenAccounting(unittest.TestCase):
+    """Per-run token counts: recorded, migrated onto an older db, summed for
+    a session/day, and counted per routing provider for budgets."""
+
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmpdir.name) / "gardener.sqlite3"
+        env = patch.dict("os.environ", {"GARDENER_DEVICE_NAME": "test-box"}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def tearDown(self):
+        self._tmpdir.cleanup()
+
+    def _record(self, timestamp, provider=None, **tokens):
+        state.record_run(state.Run(repo="owner/a", mode="tend", outcome="tend", timestamp=timestamp,
+                                   provider=provider, **tokens), db_path=self.db_path)
+
+    def test_round_trip(self):
+        self._record("2026-12-04T01:00:00+00:00", input_tokens=10, output_tokens=20,
+                     cache_read_tokens=30, cache_write_tokens=40)
+        r = state.list_runs(db_path=self.db_path)[0]
+        self.assertEqual((r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens),
+                         (10, 20, 30, 40))
+        # Cache reads are reported but not counted.
+        self.assertEqual(r.counted_tokens, 70)
+
+    def test_a_run_with_no_usage_has_no_count(self):
+        self._record("2026-12-04T01:00:00+00:00")
+        r = state.list_runs(db_path=self.db_path)[0]
+        self.assertIsNone(r.input_tokens)
+        self.assertIsNone(r.counted_tokens)
+
+    def test_a_legacy_db_gains_the_token_columns(self):
+        with closing(sqlite3.connect(str(self.db_path))) as conn:
+            conn.execute(_LEGACY_SCHEMA)
+            conn.execute("INSERT INTO runs (repo, timestamp, mode, outcome) VALUES "
+                         "('owner/a', '2026-07-20T03:45:58+00:00', 'tend', 'tend')")
+            conn.commit()
+        # Readers on the unmigrated db see no tokens and don't raise.
+        self.assertEqual(state.session_stats(db_path=self.db_path).tokens, 0)
+        self.assertEqual(state.daily_stats(db_path=self.db_path)[0].tokens, 0)
+        self.assertEqual(state.provider_usage("p", state._parse_timestamp("2020-01-01T00:00:00+00:00"),
+                                              db_path=self.db_path), (0, 0))
+        self._record("2026-07-20T04:00:00+00:00", input_tokens=5)
+        with closing(sqlite3.connect(str(self.db_path))) as conn:
+            columns = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
+        self.assertTrue(set(state.TOKEN_COLUMNS) <= columns)
+        self.assertEqual([r.input_tokens for r in state.list_runs(db_path=self.db_path)], [5, None])
+
+    def test_session_and_daily_sums(self):
+        self._record("2026-12-04T01:00:00+00:00", input_tokens=100, output_tokens=10)
+        self._record("2026-12-04T01:30:00+00:00", cache_write_tokens=1000, cache_read_tokens=99999)
+        self._record("2026-12-04T02:00:00+00:00")
+        self.assertEqual(state.session_stats(db_path=self.db_path).tokens, 1110)
+        self.assertEqual(state.daily_stats(db_path=self.db_path)[0].tokens, 1110)
+
+    def test_provider_usage_counts_only_that_provider_inside_the_window(self):
+        self._record("2026-12-01T00:00:00+00:00", provider="cheap", input_tokens=1000)   # too old
+        self._record("2026-12-04T01:00:00+00:00", provider="cheap", input_tokens=10, output_tokens=5)
+        self._record("2026-12-04T02:00:00+00:00", provider="cheap")                     # no usage: run counts
+        self._record("2026-12-04T03:00:00+00:00", provider="other", input_tokens=7)
+        self._record("2026-12-04T04:00:00+00:00", input_tokens=7)                       # unrouted
+        since = state._parse_timestamp("2026-12-03T12:00:00+00:00")
+        self.assertEqual(state.provider_usage("cheap", since, db_path=self.db_path), (2, 15))
+        self.assertEqual(state.provider_usage("other", since, db_path=self.db_path), (1, 7))
+        self.assertEqual(state.provider_usage("none", since, db_path=self.db_path), (0, 0))
+
+    def test_provider_usage_without_a_db(self):
+        since = state._parse_timestamp("2026-12-03T12:00:00+00:00")
+        self.assertEqual(state.provider_usage("x", since, db_path=self.db_path), (0, 0))
+        self.assertFalse(self.db_path.exists())

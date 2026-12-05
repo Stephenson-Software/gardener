@@ -40,7 +40,11 @@ CREATE TABLE IF NOT EXISTS runs (
     device TEXT,
     pushed_at TEXT,
     provider TEXT,
-    escalated_from TEXT
+    escalated_from TEXT,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER
 );
 """
 
@@ -62,12 +66,32 @@ CREATE TABLE IF NOT EXISTS runs (
 #:   `escalated_from` is the providers tried before it, as comma-separated
 #:   `name:trigger` (e.g. `local-gpu:tempfail`), NULL when the first choice
 #:   answered. Neither is backfilled: an older row's provider is unknown.
+#: - `input_tokens`/`output_tokens`/`cache_read_tokens`/`cache_write_tokens`
+#:   are the run's token usage as `claude -p --output-format json` reports it
+#:   (`dispatch.usage_tokens`), NULL when the harness reported none. Not
+#:   backfilled either.
 ADDED_COLUMNS = (
     ("run_uuid", "TEXT"),
     ("device", "TEXT"),
     ("pushed_at", "TEXT"),
     ("provider", "TEXT"),
     ("escalated_from", "TEXT"),
+    ("input_tokens", "INTEGER"),
+    ("output_tokens", "INTEGER"),
+    ("cache_read_tokens", "INTEGER"),
+    ("cache_write_tokens", "INTEGER"),
+)
+
+#: The token columns, in `Run` field order.
+TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+
+#: SQL for a row's budget-weight tokens: input + output + cache writes. Cache
+#: reads are left out: they re-read context an earlier turn already paid to
+#: write, are priced at a tenth of input, and in a long agentic run they run
+#: to millions, so counting them would swamp every other number. NULL counts
+#: as 0, so a run with no usage reported weighs nothing (its run still counts).
+COUNTED_TOKENS_SQL = (
+    "COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) + COALESCE(cache_write_tokens, 0)"
 )
 
 #: The index statements `_migrate` ensures. The unique index is what makes
@@ -231,6 +255,9 @@ class SessionStats:
     duration_ms: int = 0
     started_at: Optional[str] = None
     ended_at: Optional[str] = None
+    #: Summed `COUNTED_TOKENS_SQL` of the session's runs (0 when none
+    #: reported usage, including every run recorded before tokens were).
+    tokens: int = 0
     #: The session's error rows themselves, newest first — not just the
     #: count above. A count alone cannot say *what* failed, and the
     #: failures in a real overnight run are overwhelmingly one systemic
@@ -258,6 +285,18 @@ class Run:
     device: Optional[str] = None
     provider: Optional[str] = None
     escalated_from: Optional[str] = None
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cache_read_tokens: Optional[int] = None
+    cache_write_tokens: Optional[int] = None
+
+    @property
+    def counted_tokens(self) -> Optional[int]:
+        """`COUNTED_TOKENS_SQL` for this run, or None when no count was reported."""
+        parts = (self.input_tokens, self.output_tokens, self.cache_write_tokens)
+        if all(p is None for p in parts):
+            return None
+        return sum(p or 0 for p in parts)
 
 
 def _row_to_run(r: sqlite3.Row) -> Run:
@@ -281,6 +320,7 @@ def _row_to_run(r: sqlite3.Row) -> Run:
         device=r["device"] if "device" in keys else None,
         provider=r["provider"] if "provider" in keys else None,
         escalated_from=r["escalated_from"] if "escalated_from" in keys else None,
+        **{c: (r[c] if c in keys else None) for c in TOKEN_COLUMNS},
     )
 
 
@@ -412,8 +452,9 @@ def record_run(run: Run, db_path: Optional[Path] = None) -> int:
             INSERT INTO runs
                 (repo, timestamp, mode, gap_summary, outcome,
                  exit_code, duration_ms, cost_usd, claude_session_id,
-                 run_uuid, device, provider, escalated_from)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 run_uuid, device, provider, escalated_from,
+                 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 run.repo,
@@ -429,6 +470,10 @@ def record_run(run: Run, db_path: Optional[Path] = None) -> int:
                 run.device,
                 run.provider,
                 run.escalated_from,
+                run.input_tokens,
+                run.output_tokens,
+                run.cache_read_tokens,
+                run.cache_write_tokens,
             ),
         )
         conn.commit()
@@ -488,6 +533,37 @@ def runs_since(since: datetime, db_path: Optional[Path] = None) -> list[Run]:
             found.append(_row_to_run(r))
     found.reverse()
     return found
+
+
+def provider_usage(provider: str, since: datetime, db_path: Optional[Path] = None) -> tuple[int, int]:
+    """`(runs, counted tokens)` recorded under routing provider `provider`
+    at or after `since` — what a provider's `budget` in the routing file is
+    checked against (`routing.StateUsageLedger`). Every outcome counts: a
+    failed run spent its tokens too. Tokens are `COUNTED_TOKENS_SQL`.
+
+    Same newest-first walk as `runs_since`, stopping at the first older
+    row, and tolerant of a db that predates the token columns (readers
+    never migrate): its runs count, its tokens are 0."""
+    db_path = db_path or default_db_path()
+    if not db_path.exists():
+        return 0, 0
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    runs = tokens = 0
+    with closing(_connect(db_path, ensure_schema=False)) as conn:
+        columns = _columns(conn)
+        if "provider" not in columns:
+            return 0, 0
+        counted = COUNTED_TOKENS_SQL if set(TOKEN_COLUMNS) <= columns else "0"
+        for timestamp, n in conn.execute(
+            f"SELECT timestamp, {counted} FROM runs WHERE provider = ? {NEWEST_FIRST}", (provider,)
+        ):
+            when = _parse_timestamp(timestamp)
+            if when is not None and when < since:
+                break
+            runs += 1
+            tokens += n or 0
+    return runs, tokens
 
 
 def latest_success_at(repo: str, mode: str, db_path: Optional[Path] = None) -> Optional[datetime]:
@@ -564,9 +640,10 @@ def session_stats(
     with closing(_connect(db_path, ensure_schema=False)) as conn:
         conn.row_factory = sqlite3.Row
         where, params = ("WHERE device = ? ", (device,)) if device is not None else ("", ())
+        counted = COUNTED_TOKENS_SQL if set(TOKEN_COLUMNS) <= _columns(conn) else "0"
         for row in conn.execute(
-            "SELECT id, repo, mode, timestamp, outcome, gap_summary, cost_usd, duration_ms "
-            f"FROM runs {where}{NEWEST_FIRST}",
+            "SELECT id, repo, mode, timestamp, outcome, gap_summary, cost_usd, duration_ms, "
+            f"{counted} AS tokens FROM runs {where}{NEWEST_FIRST}",
             params,
         ):
             current = _parse_timestamp(row["timestamp"])
@@ -607,6 +684,7 @@ def session_stats(
                     )
                 )
             stats.cost_usd += row["cost_usd"] or 0.0
+            stats.tokens += row["tokens"] or 0
             stats.duration_ms += row["duration_ms"] or 0
             # Newest row first, so the last one seen is the oldest.
             stats.started_at = row["timestamp"]
@@ -627,6 +705,7 @@ class DayStats:
     errors: int
     cost_usd: float = 0.0
     duration_ms: int = 0
+    tokens: int = 0  # summed COUNTED_TOKENS_SQL
 
 
 def daily_stats(db_path: Optional[Path] = None, days: int = 14) -> list[DayStats]:
@@ -647,13 +726,15 @@ def daily_stats(db_path: Optional[Path] = None, days: int = 14) -> list[DayStats
         return []
     with closing(_connect(db_path, ensure_schema=False)) as conn:
         conn.row_factory = sqlite3.Row
+        counted = COUNTED_TOKENS_SQL if set(TOKEN_COLUMNS) <= _columns(conn) else "0"
         rows = conn.execute(
-            """
+            f"""
             SELECT substr(timestamp, 1, 10) AS day,
                    COUNT(*) AS runs,
                    SUM(CASE WHEN outcome = ? THEN 1 ELSE 0 END) AS errors,
                    SUM(COALESCE(cost_usd, 0)) AS cost_usd,
-                   SUM(COALESCE(duration_ms, 0)) AS duration_ms
+                   SUM(COALESCE(duration_ms, 0)) AS duration_ms,
+                   SUM({counted}) AS tokens
             FROM runs
             GROUP BY day
             ORDER BY day DESC
@@ -668,6 +749,7 @@ def daily_stats(db_path: Optional[Path] = None, days: int = 14) -> list[DayStats
             errors=r["errors"] or 0,
             cost_usd=round(r["cost_usd"] or 0.0, 4),
             duration_ms=int(r["duration_ms"] or 0),
+            tokens=int(r["tokens"] or 0),
         )
         for r in rows
     ]
@@ -836,14 +918,16 @@ def insert_runs(runs: list[Run], db_path: Optional[Path] = None) -> list[str]:
                 INSERT INTO runs
                     (repo, timestamp, mode, gap_summary, outcome,
                      exit_code, duration_ms, cost_usd, claude_session_id,
-                     run_uuid, device, provider, escalated_from)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     run_uuid, device, provider, escalated_from,
+                     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(run_uuid) DO NOTHING
                 """,
                 [
                     (r.repo, r.timestamp, r.mode, r.gap_summary, r.outcome,
                      r.exit_code, r.duration_ms, r.cost_usd, r.claude_session_id,
-                     r.run_uuid, r.device, r.provider, r.escalated_from)
+                     r.run_uuid, r.device, r.provider, r.escalated_from,
+                     r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens)
                     for r in runs
                 ],
             )
