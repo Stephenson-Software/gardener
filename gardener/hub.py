@@ -234,8 +234,12 @@ def _request(
     method: str,
     path: str,
     body: Optional[dict] = None,
-    timeout: float = REQUEST_TIMEOUT_SECONDS,
+    timeout: Optional[float] = None,
 ) -> dict:
+    # Read at call time, not bound as a default: the tests raise it for
+    # their loopback hub, which a loaded box can starve past 5 s.
+    if timeout is None:
+        timeout = REQUEST_TIMEOUT_SECONDS
     if not config.token:
         raise HubError(f"{URL_ENV} is set but {TOKEN_ENV} is not")
     data = json.dumps(body).encode("utf-8") if body is not None else None

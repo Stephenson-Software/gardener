@@ -488,7 +488,12 @@ any difference.
 `tests/test_hub.py` runs a real hub (`hub.HubHandler` on a loopback port
 over a temp store) and a real device store, so every push is the actual
 HTTP round trip and the actual inserts. UserAuth is a loopback stub
-speaking the contract `hub.UserAuthClient` documents. It covers the
+speaking the contract `hub.UserAuthClient` documents. Its loopback
+requests use a 60 s client timeout (`LOOPBACK_TIMEOUT_SECONDS`, patched
+over `hub.REQUEST_TIMEOUT_SECONDS`), since a box loaded by a full test run
+starved the loopback hub past the production 5 s and failed `hub sync`
+with "timed out"; `TestRequestTimeout` pins the production default and
+that `_request` reads it at call time. It covers the
 device side: `hub.env`/env precedence, the outbox draining oldest first
 in batches, the dispatch-path deadline leaving the rest queued, an
 unreachable hub never raising and keeping the run queued, recording a run
