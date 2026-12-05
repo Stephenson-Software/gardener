@@ -31,12 +31,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
+
+from gardener import state
 
 # Parpt's own questionnaire, verbatim from its application.yaml, in its
 # order. Kept identical on purpose: a gardener score and a hand-entered
@@ -91,9 +92,7 @@ DEFAULT_SCORE_TIMEOUT_SECONDS = 600
 
 
 def default_scores_path() -> Path:
-    override = os.environ.get("GARDENER_STATE_DIR")
-    base = Path(override) if override else Path.home() / ".local" / "state" / "gardener"
-    return base / "parpt_scores.json"
+    return state.default_state_dir() / "parpt_scores.json"
 
 
 def default_parpt_projects_path(scores_path: Optional[Path] = None) -> Path:

@@ -154,8 +154,8 @@ rather than failing the run; `tests/test_state.py`
 also pins the `GARDENER_STATE_DIR` contract across every module that
 resolves it — `state.py`, `garden.py`, `merge_allowlist.py`,
 `overnight.py`, `notify.py`, `run_log.py`, `repo_lock.py`, and
-`sessions.py` each carry their own private copy of that resolution, so one
-test asserts all nine helpers land under the override and another that they all fall back to
+`sessions.py` all resolve it through the one `state.default_state_dir`
+helper, and one test asserts all nine helpers land under the override and another that they all fall back to
 `~/.local/state/gardener`, filenames asserted verbatim so a rename that
 would orphan a deployed box's on-disk state is caught too. Its token-accounting tests
 round-trip the four token columns, add them to a pre-routing db without

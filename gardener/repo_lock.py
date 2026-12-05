@@ -32,6 +32,8 @@ import os
 from pathlib import Path
 from typing import Iterator, Optional
 
+from gardener import state
+
 
 class RepoLockedError(Exception):
     """Raised when another gardener process already holds `repo`'s lock."""
@@ -45,16 +47,8 @@ class RepoLockedError(Exception):
         self.repo = repo
 
 
-def _default_state_dir() -> Path:
-    # Same override and default as notify.py/overnight.py/state.py's own
-    # `_default_state_dir` — kept as a separate copy rather than a shared
-    # import, matching how those modules already each define it themselves.
-    override = os.environ.get("GARDENER_STATE_DIR")
-    return Path(override) if override else Path.home() / ".local" / "state" / "gardener"
-
-
 def lock_file_path(repo: str, state_dir: Optional[Path] = None) -> Path:
-    base = state_dir or _default_state_dir()
+    base = state_dir or state.default_state_dir()
     # Same `owner/repo` -> `owner__repo` mapping as the clone-cache dir name
     # (`cli.py`'s `default_repos_cache_dir`) — not load-bearing (this is a
     # separate directory), just a familiar, collision-free naming choice.

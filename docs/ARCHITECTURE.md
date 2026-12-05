@@ -65,7 +65,9 @@ gardener/
                        built-in default) and clones/refreshes its local cache
     state.py         — SQLite-backed run history (each row carrying a
                        run_uuid, the device that dispatched it, its routing
-                       provider and its token counts), plus
+                       provider and its token counts), the one
+                       default_state_dir() every module builds its
+                       $GARDENER_STATE_DIR paths from, plus
                        repo_stats()'s
                        all-time per-repo aggregates for the garden view and
                        session_stats()' newest-contiguous-burst window for

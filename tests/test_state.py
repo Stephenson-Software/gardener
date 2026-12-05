@@ -446,19 +446,20 @@ class TestSessionStats(unittest.TestCase):
 
 
 class TestStateDirIsHonouredEverywhere(unittest.TestCase):
-    """Nine helpers across eight modules each resolve `GARDENER_STATE_DIR`
-    with their own private copy of the same three lines — `state.py`,
-    `garden.py`, `merge_allowlist.py`, `overnight.py`, `notify.py`,
-    `run_log.py`, `repo_lock.py`, and `sessions.py`. Nothing makes them
-    agree; they agree only because each was written the same way.
+    """Nine helpers across eight modules build their paths under
+    `GARDENER_STATE_DIR` — `state.py`, `garden.py`, `merge_allowlist.py`,
+    `overnight.py`, `notify.py`, `run_log.py`, `repo_lock.py`, and
+    `sessions.py`. They all resolve the directory through
+    `state.default_state_dir` (issue #94 replaced the private copies each
+    used to carry), and this pins that each still does.
 
     That matters because they are two halves of the same conversations: the
     dashboard reads the logs dir `run_log.py` writes, `cmd_overnight` reads
     the cursor beside the db `state.py` records into, and `repo_lock.py`'s
     exclusion is only exclusion if every process computes the same lock
     path. One module drifting doesn't fail loudly — it silently reads or
-    writes somewhere else. Assert the agreement rather than trusting seven
-    copies to stay in sync.
+    writes somewhere else. Assert the agreement rather than trusting every
+    helper to keep calling the shared resolution.
 
     Filenames are asserted verbatim, not derived, so a rename is also
     caught: these paths are on-disk state a deployed box already has, and

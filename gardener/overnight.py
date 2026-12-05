@@ -181,9 +181,7 @@ DEFAULT_OVERNIGHT_STRATEGY = Strategy.RANDOM
 
 
 def default_cursor_path() -> Path:
-    override = os.environ.get("GARDENER_STATE_DIR")
-    base = Path(override) if override else Path.home() / ".local" / "state" / "gardener"
-    return base / "overnight_cursor.json"
+    return state.default_state_dir() / "overnight_cursor.json"
 
 
 def _load_cursor_file(path: Path) -> dict:

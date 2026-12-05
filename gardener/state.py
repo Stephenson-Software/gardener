@@ -126,6 +126,16 @@ NEWEST_FIRST = (
 
 
 def default_state_dir() -> Path:
+    """gardener's state directory: `$GARDENER_STATE_DIR` if set, else
+    `~/.local/state/gardener`.
+
+    The one place that resolution lives. Every module that keeps state
+    there (the garden, the merge allow-list, the overnight cursor, run
+    logs, repo locks, the session registry, ...) builds its path from this,
+    so two processes that must agree on a file (the dashboard and the log
+    it reads, two holders of the same repo lock) always do. This module
+    imports nothing from the package, so any module can import it without
+    a cycle."""
     override = os.environ.get("GARDENER_STATE_DIR")
     if override:
         return Path(override)

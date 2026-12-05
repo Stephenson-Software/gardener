@@ -1,7 +1,7 @@
 """run_log.py writes the file dashboard.py reads. The two halves are in
-different modules and resolve the logs directory independently (each
-module defines its own `_default_state_dir`, matching this repo's existing
-convention), so the tests that matter most here are the drift guards: the
+different modules and resolve the logs directory independently (both
+start from `state.default_state_dir`, but each appends `logs` itself), so
+the tests that matter most here are the drift guards: the
 paths agree, the filename matches the glob the dashboard searches with, and
 a real gardener progress line survives the round trip from `print(...,
 file=sys.stderr)` through the log file and back out of the dashboard's

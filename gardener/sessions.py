@@ -73,6 +73,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator, Optional, Sequence
 
+from gardener import state
+
 SESSIONS_DIR_NAME = "sessions"
 
 #: How many *exited* session files to keep for `gardener ps -a`. Live
@@ -106,18 +108,9 @@ class SessionLookupError(Exception):
     or matches more than one."""
 
 
-def _default_state_dir() -> Path:
-    # Same override and default as state.py/notify.py/overnight.py/
-    # repo_lock.py/run_log.py's own `_default_state_dir` — kept as a
-    # separate copy rather than a shared import, matching how those modules
-    # already each define it themselves.
-    override = os.environ.get("GARDENER_STATE_DIR")
-    return Path(override) if override else Path.home() / ".local" / "state" / "gardener"
-
-
 def default_sessions_dir(state_dir: Optional[Path] = None) -> Path:
     """The directory session registry files are written to."""
-    base = state_dir or _default_state_dir()
+    base = state_dir or state.default_state_dir()
     return base / SESSIONS_DIR_NAME
 
 
