@@ -9,6 +9,7 @@
 | RepoProfiler       | FilesystemProfiler                         |
 | RoutingSource      | JsonFileSource                             |
 | ConcurrencyLimiter | SemaphoreLimiter (`PROVIDER_SLOTS`)        |
+| UsageLedger        | StateUsageLedger                           |
 | AgentRunner        | DispatchRunner                             |
 | RoutingObserver    | StderrObserver, NullObserver               |
 """
@@ -25,6 +26,7 @@ from gardener.routing.adapters.http_health_probe import HttpHealthProbe
 from gardener.routing.adapters.json_file_source import ROUTING_ENV, JsonFileSource, default_routing_path
 from gardener.routing.adapters.null_observer import NullObserver
 from gardener.routing.adapters.semaphore_limiter import PROVIDER_SLOTS, SemaphoreLimiter
+from gardener.routing.adapters.state_usage_ledger import StateUsageLedger
 from gardener.routing.adapters.stderr_observer import StderrObserver
 
 #: The provider kinds a routing file may name. A new kind of provider is one more entry.
@@ -33,5 +35,5 @@ DEFAULT_KINDS: Mapping = {k.name: k for k in (ClaudeCodeKind(), CommandKind(), A
 __all__ = [
     "DEFAULT_KINDS", "PROVIDER_SLOTS", "ROUTING_ENV", "AnthropicEndpointKind", "AssumeHealthy", "ClaudeCodeKind", "CommandKind",
     "DispatchReadiness", "DispatchRunner", "FilesystemProfiler", "HttpHealthProbe", "JsonFileSource",
-    "NullObserver", "SemaphoreLimiter", "StderrObserver", "default_routing_path",
+    "NullObserver", "SemaphoreLimiter", "StateUsageLedger", "StderrObserver", "default_routing_path",
 ]

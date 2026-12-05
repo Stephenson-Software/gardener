@@ -482,7 +482,8 @@ routing is off. `python -m gardener.routing --repo ... --path ... --mode ...`
 is the same explanation without the readiness checks, for any directory.
 
 Routed runs show their provider in `gardener status` (a `*` marks one
-that escalated) and in alerts.
+that escalated) and in alerts. A provider over its `budget` is listed as
+skipped with the reason (`budget exhausted: ...`).
 
 ## Other flags
 

@@ -311,13 +311,14 @@ The routing file is `routing.json` in the state directory
 | `repos.<owner/name>` | `tier` (override the profile), `providers` (pin a list), `local_only` |
 | `tier_tokens` | Tier bounds in estimated tokens (default `{"S": 60000, "M": 400000}`) |
 | `escalate_on` | Which of `blocked`, `timeout`, `tempfail` (exit 75), `error` move a run to the next provider (default all four) |
+| `providers.<name>.budget` | Optional caps, e.g. `{"runs_per_day": 20, "tokens_per_week": 5000000}`. Keys are `runs` or `tokens`, `_per_`, `hour`, `day` or `week`; values positive whole numbers. See [Budgets](#budgets) |
 
 **How a run is routed.** `run_agent` profiles the clone (text files outside
 build/vendor directories, about 4 bytes per token) into tier S, M or L,
 takes the matching rule's providers, and drops any that aren't trusted
 with the mode, are below the tier, aren't local for a `local_only` repo,
-are too small for the repo, can't run here (the readiness check below), or
-fail their health check. It runs the first one left. A blocked, timed-out,
+are too small for the repo, are over their budget, can't run here (the
+readiness check below), or fail their health check. It runs the first one left. A blocked, timed-out,
 exit-75 or failed run moves to the next. A report that ran and found gaps
 is an answer, not a failure. Each step is logged to stderr
 (`gardener: routing: ...`).
@@ -357,6 +358,36 @@ that holds its key (`api_key_env`). An invalid routing file fails the run
 (and stops `overnight` before its batch), never silently turns routing off.
 With routing on, `overnight`'s pre-flight checks that at least one provider
 trusted with `tend` can run here, instead of checking `GARDENER_HARNESS`.
+
+### Budgets
+
+A provider's `budget` is checked before each run against this device's
+run history: the runs recorded under that provider in the rolling window
+(the last hour, 24 hours or 7 days, ending now), and their tokens (input +
+output + cache writes, see [Token accounting](#token-accounting)). Every
+outcome counts, failures included. A provider at or over any of its limits
+is skipped like an unhealthy one, with the reason logged
+(`gardener: routing: skipped cheap: budget exhausted: 20 runs in the last
+day (budget runs_per_day = 20)`), and the run goes to the next provider.
+
+If that leaves no provider, the run is refused (above) and also marked
+`blocked`: being out of budget is "not now", like an exhausted usage
+window, so `overnight` stops its batch and keeps its resume cursor instead
+of failing the rest of the garden one repo at a time.
+
+Limits worth knowing:
+
+- Budgets are soft. They are checked when a run starts, so runs started
+  together (`overnight --concurrency`) can each pass the check and go over
+  by up to the provider's `concurrency`.
+- Only the attempt that answered is recorded: an attempt that escalated
+  away is not counted against its provider.
+- The history is this device's own. Two devices sharing one account each
+  count only their own runs.
+- Runs with routing off record no provider and never count toward one.
+
+`overnight --max-runs` and `--max-tokens` are simpler caps that work
+without routing ([USAGE.md's "Spending limits"](USAGE.md#spending-limits)).
 
 `gardener route --repo owner/name [--mode report]` explains a decision
 without dispatching anything (see [USAGE.md](USAGE.md#provider-routing)).

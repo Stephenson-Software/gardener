@@ -1709,7 +1709,15 @@ def _run_routed(
         prompt=prompt, cwd=cwd, add_dirs=add_dirs, model=model, timeout=timeout, mode_spec=mode_spec,
     )
     if result is None:
-        return _refused_result("routing refused this run: no eligible provider\n" + decision.explain())
+        refused = _refused_result("routing refused this run: no eligible provider\n" + decision.explain())
+        # Out of budget is "not now", not "never": like an exhausted usage
+        # window it holds for every repo, so `overnight` stops its batch and
+        # keeps its cursor instead of failing the rest of the garden.
+        from gardener.routing import BUDGET_EXHAUSTED
+
+        if any(why.startswith(BUDGET_EXHAUSTED) for _name, why in decision.skipped):
+            refused = replace(refused, blocked=True)
+        return refused
     return result
 
 

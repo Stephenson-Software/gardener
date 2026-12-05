@@ -254,6 +254,68 @@ class RoutedDispatchTests(Tmp):
         self.assertIn("local_only", res.failure_reason)
 
 
+class BudgetWiringTests(Tmp):
+    """A provider's `budget` is checked against the real run history
+    (`state.provider_usage` through `StateUsageLedger`), in the state dir the
+    fence points at."""
+
+    def setUp(self):
+        super().setUp()
+        raw = json.loads(json.dumps(ROUTING))
+        raw["providers"]["local-gpu"]["budget"] = {"runs_per_day": 1}
+        raw["providers"]["claude-sub"]["budget"] = {"tokens_per_day": 5000}
+        self.write_routing(raw)
+
+    def record(self, provider, **tokens):
+        state.record_run(state.Run(repo="o/x", mode="report", outcome="report", timestamp=state.now_iso(),
+                                   provider=provider, device="d", **tokens))
+
+    def run_routed(self, repo="o/r"):
+        with redirect_stderr(io.StringIO()) as err:
+            res = run_agent(Mode.REPORT, "p", self.clone, harness_config=HarnessConfig(), repo=repo,
+                            routing_path=self.routing_file)
+        return res, err.getvalue()
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_exhausted_provider_is_skipped_and_the_next_one_runs(self, mock_run):
+        self.record("local-gpu")
+        mock_run.return_value = ok_json()
+        res, err = self.run_routed()
+        self.assertEqual(mock_run.call_args.args[0][0], dispatch.CLAUDE_BIN)
+        self.assertEqual(res.provider, "claude-sub")
+        self.assertIn("skipped local-gpu: budget exhausted: 1 runs in the last day", err)
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_every_provider_exhausted_is_refused_and_blocked(self, mock_run):
+        self.record("local-gpu")
+        self.record("claude-sub", input_tokens=4000, output_tokens=500, cache_write_tokens=500,
+                    cache_read_tokens=10**7)
+        res, _ = self.run_routed()
+        mock_run.assert_not_called()
+        self.assertFalse(res.ok)
+        # Out of budget is "not now": overnight stops its batch on it.
+        self.assertTrue(res.blocked)
+        self.assertIn("routing refused this run", res.failure_reason)
+        self.assertIn(routing.BUDGET_EXHAUSTED, res.failure_reason)
+        self.assertEqual(cli._reason_for_text(res.failure_reason)[0],
+                         "every routing provider that could take the run is out of budget")
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_cache_reads_do_not_count_toward_a_token_budget(self, mock_run):
+        self.record("local-gpu")
+        self.record("claude-sub", input_tokens=10, cache_read_tokens=10**7)
+        mock_run.return_value = ok_json()
+        res, _ = self.run_routed()
+        self.assertEqual(res.provider, "claude-sub")
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_routed_result_carries_token_usage(self, mock_run):
+        mock_run.return_value = completed({"result": "ok", "is_error": False,
+                                           "usage": {"input_tokens": 7, "output_tokens": 8}})
+        res, _ = self.run_routed()
+        self.assertEqual((res.provider, res.input_tokens, res.output_tokens), ("local-gpu", 7, 8))
+
+
 class CommandProviderScopeTests(Tmp):
     """A routed `command` provider can only run what the operator's own
     GARDENER_HARNESS_ALLOW_UNSCOPED allows, whatever the global harness."""

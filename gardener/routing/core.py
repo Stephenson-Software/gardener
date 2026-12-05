@@ -8,23 +8,24 @@ from __future__ import annotations
 import dataclasses
 import re
 from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
 from typing import Mapping, Optional
 
 from gardener.dispatch import DispatchResult, HarnessConfig, Mode
 from gardener.routing.model import (
-    COSTS, DEFAULT_CONTEXT_MULTIPLE, DEFAULT_TIER_TOKENS, ESCALATE_ON_DEFAULT, TIERS, Decision, Health,
+    BUDGET_EXHAUSTED, BUDGET_METRICS, BUDGET_WINDOWS, BudgetLimit, COSTS, DEFAULT_CONTEXT_MULTIPLE, DEFAULT_TIER_TOKENS, ESCALATE_ON_DEFAULT, TIERS, Decision, Health,
     Provider, RepoProfile, RoutingConfig, RoutingError, Rule,
 )
 from gardener.routing.ports import (
-    AgentRunner, ConcurrencyLimiter, HealthProbe, ProviderKind, Readiness, RoutingObserver,
+    AgentRunner, ConcurrencyLimiter, HealthProbe, ProviderKind, Readiness, RoutingObserver, UsageLedger,
 )
 
 EX_TEMPFAIL = 75
 
 #: Provider keys routing itself reads; every other key belongs to the provider's kind.
 CORE_PROVIDER_KEYS = frozenset({"harness", "cost", "local", "concurrency", "context_tokens", "modes",
-                                "max_tier", "health_url"})
+                                "max_tier", "health_url", "budget"})
 
 #: Key names a routing file must never carry: it holds no secrets (keys stay in the provider's
 #: own environment or the operator's settings), and refusing these keeps one from being committed
@@ -54,6 +55,26 @@ def _modes(raw, where: str) -> frozenset:
     if bad:
         raise RoutingError(f"{where}: unknown mode(s) {sorted(bad)} (known: {sorted(known - {'*'})})")
     return frozenset(values)
+
+
+def _budget(raw, where: str) -> tuple:
+    """`{"runs_per_day": 20, "tokens_per_week": 5000000}` -> BudgetLimit values, in a fixed
+    order. Every key must be `<runs|tokens>_per_<hour|day|week>` with a positive whole number."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, dict):
+        raise RoutingError(f"{where}: budget must be a JSON object")
+    limits = []
+    for key, value in raw.items():
+        metric, _, window = key.partition("_per_")
+        if metric not in BUDGET_METRICS or window not in BUDGET_WINDOWS:
+            known = [f"{m}_per_{w}" for m in BUDGET_METRICS for w in BUDGET_WINDOWS]
+            raise RoutingError(f"{where}: unknown budget key {key!r} (known: {known})")
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise RoutingError(f"{where}: budget {key} must be a positive whole number")
+        limits.append(BudgetLimit(metric, window, value))
+    order = {w: i for i, w in enumerate(BUDGET_WINDOWS)}
+    return tuple(sorted(limits, key=lambda b: (b.metric, order[b.window])))
 
 
 def _parse_provider(name: str, raw: dict, kinds: Mapping[str, ProviderKind]) -> Provider:
@@ -86,6 +107,7 @@ def _parse_provider(name: str, raw: dict, kinds: Mapping[str, ProviderKind]) -> 
         local=bool(raw.get("local", False)), concurrency=int(raw.get("concurrency", 1)),
         context_tokens=int(raw.get("context_tokens", 200_000)),
         modes=frozenset(Mode(m) for m in modes), max_tier=max_tier, health_url=raw.get("health_url"),
+        budget=_budget(raw.get("budget"), where),
     )
 
 
@@ -130,11 +152,30 @@ def parse_config(raw: dict, kinds: Mapping[str, ProviderKind]) -> RoutingConfig:
 
 
 # ----------------------------------------------------------------- routing
+def budget_check(provider: Provider, ledger: Optional[UsageLedger], now: datetime) -> Health:
+    """Down, with a reason starting `BUDGET_EXHAUSTED`, once any of the provider's budget
+    limits is used up over its rolling window ending `now`. Up for a provider with no budget
+    or no ledger (planning), without asking the ledger."""
+    if not provider.budget or ledger is None:
+        return Health.up()
+    seen = {}
+    for limit in provider.budget:
+        if limit.window not in seen:
+            seen[limit.window] = ledger.usage(provider.name, now - timedelta(seconds=limit.seconds))
+        used = seen[limit.window].get(limit.metric)
+        if used >= limit.limit:
+            return Health.down(f"{BUDGET_EXHAUSTED}: {used:,} {limit.metric} in the last {limit.window} "
+                               f"(budget {limit.key} = {limit.limit:,})")
+    return Health.up()
+
+
 def route(config: RoutingConfig, mode: Mode, repo: str, profile: RepoProfile,
-          health: Optional[HealthProbe] = None, readiness: Optional[Readiness] = None) -> Decision:
+          health: Optional[HealthProbe] = None, readiness: Optional[Readiness] = None,
+          ledger: Optional[UsageLedger] = None, now: Optional[datetime] = None) -> Decision:
     """Order the providers for (mode, repo). Policy checks first (trust, tier, locality,
-    context), then `readiness`, then `health` (the slow one). With no probe given, a provider
-    counts as up: that's planning, not dispatch."""
+    context), then the budget (`ledger`), then `readiness`, then `health` (the slow one). With
+    no probe or ledger given, a provider counts as up: that's planning, not dispatch."""
+    now = now or datetime.now(timezone.utc)
     override = config.repos.get(repo, {})
     tier = override.get("tier", profile.tier)
     rule_index = None
@@ -159,7 +200,9 @@ def route(config: RoutingConfig, mode: Mode, repo: str, profile: RepoProfile,
             skipped.append((name, f"~{profile.est_tokens:,} tokens > {config.context_multiple:g}x its "
                                   f"{p.context_tokens:,}-token context"))
         else:
-            state = readiness.check(p, mode) if readiness is not None else Health.up()
+            state = budget_check(p, ledger, now)
+            if state.ok and readiness is not None:
+                state = readiness.check(p, mode)
             if state.ok and p.health_url and health is not None:
                 state = health.check(p)
             if state.ok:

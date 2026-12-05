@@ -33,7 +33,12 @@ patching: routing-file validation (including that a routing file can never
 widen a `command` harness's unscoped modes, and that a new provider kind
 plugs in without core changes), rule matching, per-repo
 tier/provider/`local_only` overrides, context and tier filters, readiness
-before health, a paused provider being skipped, escalation through
+before health, a paused provider being skipped, per-provider budgets
+(`budget` parsing and its rejected shapes, an exhausted runs or tokens
+limit skipping the provider with a `budget exhausted` reason before
+readiness and health are asked, each window queried once, a provider with
+no budget never asking the `UsageLedger`, no candidate rather than a
+default when every provider is exhausted), escalation through
 tempfail/timeout/blocked with slots held and the observer told, and refusal
 with no candidates. Each production adapter is checked against its port
 (the HTTP health contract, the filesystem profiler and tiers on temp
@@ -89,7 +94,12 @@ two run at once, and a slot is released when a run raises.
 never puts two repos planned for a cap-1 provider in one batch, and never
 reorders; `cmd_overnight` uses it only with a routing file and
 `--concurrency` > 1, and stops before its batch on an invalid routing
-file. Provenance: `provider`/`escalated_from` round-trip through sqlite
+file. Budgets against the real run history: a provider over `runs_per_day`
+is skipped and the next one runs, every provider over budget is refused
+*and* `blocked` (so `overnight` stops with the cursor withheld, and
+`_blocking_reason` names the budget), cache reads don't count toward a
+token budget, and a routed result carries its token usage.
+Provenance: `provider`/`escalated_from` round-trip through sqlite
 and the hub wire format, an older db gains the columns with its rows
 intact, a push without them is still accepted, `cmd_align` passes the repo
 to `run_agent` and records and alerts the provider, a refused run is

@@ -36,7 +36,9 @@ from gardener import (
     conventions, dashboard, dev_loop, doctor, garden, heartbeat, hub, merge_allowlist, notify,
     broken, overnight, parpt, quota, reach, repo_lock, run_log, selfupdate, sessions, state, transcript, usage,
 )
-from gardener.routing import AssumeHealthy, DispatchReadiness, RoutingService, default_routing_path
+from gardener.routing import (
+    BUDGET_EXHAUSTED, AssumeHealthy, DispatchReadiness, RoutingService, default_routing_path,
+)
 from gardener.dispatch import (
     AUTH_RETRY_BACKOFF_SECONDS,
     ALIGN_TIMEOUT_ENV,
@@ -1630,6 +1632,12 @@ def _reason_for_text(text: str) -> tuple:
             "GitHub was unreachable",
             "Check this device's connectivity and https://githubstatus.com, then re-run "
             "`gardener overnight`.",
+        )
+    if BUDGET_EXHAUSTED in text:
+        return (
+            "every routing provider that could take the run is out of budget",
+            "Wait for the budget window named above to roll over, or raise that provider's "
+            "`budget` in routing.json, then re-run `gardener overnight`.",
         )
     if looks_like_auth_failure(text, ""):
         return (
