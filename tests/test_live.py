@@ -274,6 +274,28 @@ class TestLimit(unittest.TestCase):
         hit = live.build_limit(history, NOW, {"repo": "o/z", "message": LIMIT_TEXT, "at": None})
         self.assertEqual(hit["level"], "hit")
 
+    def test_a_hit_with_no_spend_before_it_is_left_out_of_the_band(self):
+        # The window was spent elsewhere, so $0 is no threshold: keeping it
+        # would hold the "near" warning up for any spend at all.
+        early = NOW - timedelta(days=3)
+        late = NOW - timedelta(days=1)
+        history = [
+            _run("o/a", early, outcome="error", summary=LIMIT_TEXT, cost=0.0),
+            _run("o/b", late - timedelta(hours=2), cost=60.0),
+            _run("o/d", late, outcome="error", summary=LIMIT_TEXT, cost=0.0),
+        ]
+        limit = live.build_limit(history + [_run("o/x", NOW - timedelta(hours=1), cost=12.0)], NOW, None)
+        self.assertEqual(limit["band"], {"min": 60.0, "median": 60.0, "max": 60.0})
+        self.assertEqual(limit["level"], "ok")
+        self.assertEqual(len(limit["hits"]), 2)
+
+    def test_only_zero_spend_hits_give_no_band(self):
+        history = [_run("o/a", NOW - timedelta(days=1), outcome="error", summary=LIMIT_TEXT, cost=0.0)]
+        limit = live.build_limit(history + [_run("o/x", NOW - timedelta(hours=1), cost=12.0)], NOW, None)
+        self.assertIsNone(limit["band"])
+        self.assertEqual(limit["level"], "ok")
+        self.assertEqual(len(limit["hits"]), 1)
+
     def test_no_history_has_no_band(self):
         limit = live.build_limit([], NOW, None)
         self.assertIsNone(limit["band"])

@@ -1052,6 +1052,9 @@ __LIGHT_THEME_TOKENS__
     outline: 2px solid var(--accent); outline-offset: 1px;
   }
   .empty { color: var(--muted); font-style: italic; }
+  /* The plot is a grid of plant-sized columns; its empty message spans
+     them rather than wrapping inside the first 84px cell. */
+  .plot .plot-empty { grid-column: 1 / -1; }
   .progress-bar {
     height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-top: 0.4rem;
   }
@@ -1292,6 +1295,22 @@ __LIGHT_THEME_TOKENS__
   .chip[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
   .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+  /* Touch targets. The 30-34px minimums above were sized for a mouse
+     and kept small so the desktop toolbar stays one line; on a touch
+     screen every standalone control (the header's links and theme
+     picker, the view tabs, the filter, the sort controls, the legend
+     toggle, the log picker) gets the 44px target instead. Keyed on the
+     input device rather than the width, so a narrow desktop window keeps
+     the compact controls and a tablet in landscape still gets the big
+     ones. Inline links inside a sentence are left alone: they sit in
+     running text, where WCAG 2.5.8 exempts them. */
+  @media (pointer: coarse) {
+    header a.sub { display: inline-flex; align-items: center; min-height: 44px; }
+    .tab, .chip, .table-sort .chip, .filter-box, .table-sort select,
+    .log-pick select, .theme-pick select, .legend summary { min-height: 44px; }
+    .tab, .chip { min-width: 44px; justify-content: center; }
+  }
+
   /* Phone layout. The runs table is the one thing that genuinely can't
      shrink: six columns, one of which is a free-text summary sentence.
      Rather than leave it as a sideways-scrolling strip inside `.panel`
@@ -1332,8 +1351,16 @@ __LIGHT_THEME_TOKENS__
       font-size: 0.85rem; font-weight: 600;
     }
     td.repo::before { content: none; }
-    td.time, td.mode, td.outcome, td.cost, td.device { order: 2; flex: 0 0 auto; font-size: 0.78rem; }
+    /* width: auto as well as flex: 0 0 auto — the `width: 100%` every
+       td gets above is what flex-basis: auto resolves to, so without it
+       each short field took a whole line of its own and a run card was
+       eight lines tall. td.dur needs listing for the same reason: an
+       unlisted cell keeps order 0 and lands above the repo name. */
+    td.time, td.mode, td.outcome, td.dur, td.cost, td.device {
+      order: 2; flex: 0 0 auto; width: auto; font-size: 0.78rem;
+    }
     td.time::before, td.cost::before { content: none; }
+    td.dur::before { content: "took"; text-transform: none; letter-spacing: 0; font-size: 0.78rem; }
     td.summary { order: 3; flex: 1 0 100%; margin-top: 0.35rem; font-size: 0.85rem; }
     td.summary::before { content: none; }
     /* The empty-state row is a single full-width cell, not a card. */
@@ -2044,7 +2071,11 @@ function renderGarden(rows) {
         <div class="nm">${esc(plantLabel(r.repo))}</div>
         <div class="meta">${r.successes}✓${r.errors ? " " + r.errors + "✗" : ""} · ${esc(age)}</div>
       </button>`;
-    }).join("") || `<div class="empty">nothing planted yet</div>`;
+    }).join("") || `<div class="empty plot-empty">${
+      // The same two messages the table view gives: a filter that matches
+      // nothing used to read "nothing planted yet" over a 135-repo garden.
+      gardenFilter ? "no repo matches this filter"
+                   : "nothing opted in — <code>gardener garden add --repo owner/name</code>"}</div>`;
     // preventScroll: the rebuild is driven by a poll, not by the reader.
     // Scrolling the garden panel back into view under someone who has
     // scrolled down to the log tail would be the poll stealing the page.
@@ -2443,6 +2474,14 @@ async function refresh(force) {
 // A session can start on a previous calendar day — an overnight run begun
 // at 23:00 and read at 02:00 is one session — so a bare clock time would be
 // ambiguous in exactly the case this panel exists for.
+// YYYY-MM-DD in the browser's zone, or "" for an unreadable timestamp.
+function localDay(iso) {
+  const t = Date.parse(iso ?? "");
+  if (isNaN(t)) return "";
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 function sessionTime(iso) {
   const t = Date.parse(iso ?? "");
   if (isNaN(t)) return "";
@@ -2749,7 +2788,10 @@ function renderStatus(data) {
     document.getElementById("runs").innerHTML = data.runs.map(r => {
       // A muted separator whenever the calendar day changes, so four days
       // of rows can't read as one morning.
-      const day = r.timestamp ? String(r.timestamp).slice(0, 10) : "";
+      // The reader's local day, the same zone every row's clock is shown
+      // in: the raw UTC prefix put a "2026-11-21" rule above rows reading
+      // "Nov 20 08:00 PM" for anyone west of Greenwich.
+      const day = localDay(r.timestamp);
       const sep = day && day !== lastDay && lastDay !== null
         ? `<tr class="is-empty day-sep" role="row"><td colspan="${multiDevice ? 8 : 7}" role="cell">${esc(day)}</td></tr>` : "";
       lastDay = day;

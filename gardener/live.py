@@ -55,7 +55,9 @@ built against, twelve hits between 2026-09-06 and 2026-09-25 fell between
 $69 and $161 of trailing-5 h spend — a band, not a line, because
 interactive Claude use counts against the same limit and is invisible
 here, and `cost_usd` is the API-equivalent figure `claude -p` reports, not
-the plan's own meter. The page says both of those in its caption.
+the plan's own meter. The page says both of those in its caption. A hit
+with $0 of gardener spend before it is listed but kept out of the band,
+since it can't say where gardener's spend runs out.
 """
 from __future__ import annotations
 
@@ -451,7 +453,12 @@ def build_limit(
     at, else `ok`."""
     hits = limit_hits(runs, window_hours)[-shown:]
     current = round(spend_between(runs, now - timedelta(hours=window_hours), now + timedelta(seconds=1)), 2)
-    trailing = [h["trailing_cost_usd"] for h in hits]
+    # A hit with no gardener spend before it says the window was used up
+    # elsewhere (interactive use shares it), not that gardener spending $0
+    # reaches it. Left in the band it pins the lower edge at $0, so every
+    # dollar spent afterwards read as "near the limit" and the warning
+    # never cleared. The hit itself stays in the list below the gauge.
+    trailing = [h["trailing_cost_usd"] for h in hits if h["trailing_cost_usd"] > 0]
     band = (
         {
             "min": min(trailing),
@@ -932,9 +939,22 @@ LIVE_PAGE_HTML = r"""<!doctype html>
   .row .repo { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   @media (max-width: 720px) {
     main { padding: 1rem; }
-    .row { grid-template-columns: 3.6rem 1rem minmax(0, 1fr) auto; }
-    .row .dur { display: none; }
+    /* The repo wraps instead of truncating: at 375px an ellipsis kept
+       only the owner, so `Dans-Server-Hosting/dsh-api` and
+       `…/dsh-portal` read as the same repo twice. The duration column
+       stays (it was dropped here before, so a phone showed less than a
+       laptop), in a smaller gap. */
+    .row { grid-template-columns: 3.4rem 1rem minmax(0, 1fr) auto auto; gap: .5rem; }
+    .row .repo { white-space: normal; overflow-wrap: anywhere; }
     .row details { grid-column: 1 / -1; }
+  }
+  /* Touch targets: the header link and each run's expand row are the
+     page's only controls, and both were 15-21px tall. */
+  @media (pointer: coarse) {
+    header nav a { display: inline-flex; align-items: center; min-height: 44px; }
+    /* Padding rather than flex centring, which would stop the one-line
+       ellipsis from applying to the summary's text. */
+    .row summary { padding: .75rem 0; }
   }
 </style>
 </head>
