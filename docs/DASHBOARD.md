@@ -74,6 +74,16 @@ A device's own store only ever holds its own runs, so the column appears
 on a store that combines devices (RFC 0007's hub) and stays out of the way
 everywhere else.
 
+A run dispatched through [provider routing](HARNESSES.md#provider-routing)
+also records the **provider** that produced it, and the providers tried
+before it (`escalated_from`, comma-separated `name:trigger`). Both are in
+each row of the payload, None for a run routing was off for. The table
+grows a **Provider** column the same way it grows a Device column: only
+when at least one run in its window has a provider (`routed` in the
+payload), so a device with routing off never shows a column of dashes. An
+escalated run's cell adds "escalated from …" under the provider's name, on
+the phone cards as well as the wide table.
+
 Every reader orders runs by **timestamp**, newest first, with `id` as the
 tie-break (`state.NEWEST_FIRST`). In a local store the two orders are the
 same. In a combined store they are not: a device that was offline pushes
@@ -495,10 +505,10 @@ where each fact comes from; in short:
 |---|---|---|
 | **Header** | Running / Finished / Aborted / Stopped, session id, start, time left and when the budget ends, tonight's list and the garden cycle | `parse_overnight_start`/`log_started_at` over the newest `overnight-*.log`; `sessions.list_sessions` for liveness; `parse_run_end` for how it ended |
 | **Alerts** | A usage-limit hit, a run whose process is gone, a slot quiet for `STALL_SECONDS`, spend inside the past-hit band, slots idle waiting on their batch | Derived from the panels below |
-| **Slots** | One card per repo in the current batch: phase (cloning, preparing, running, done · waiting, stopped), its clock, its latest tool call and what it last said, tool-call and token counts; a finished repo's recorded result | The batch line, `checked out at` + `session transcript` lines, the transcript itself via `TranscriptCache`, and `state.runs_since` for results |
+| **Slots** | One card per repo in the current batch: phase (cloning, preparing, running, done · waiting, stopped), its clock, its latest tool call and what it last said, tool-call and token counts; a finished repo's recorded result, with "via <provider>" (and what it escalated from) when routing recorded one | The batch line, `checked out at` + `session transcript` lines, the transcript itself via `TranscriptCache`, and `state.runs_since` for results |
 | **Pace** | Finished, errors, spend, average repo time, repos and dollars per hour, and a projection of how many more repos fit in the budget | `state.runs_since(run start)` |
 | **Usage limit** | Trailing-5 h gardener spend against the band of the same figure measured just before each recent hit, and the recent hits | `state.runs_since(30 days)`, `live.limit_hits` |
-| **Finished this run** | Every run recorded since the run started, newest first, `#N` references linked | `state.runs_since(run start)` |
+| **Finished this run** | Every run recorded since the run started, newest first, `#N` references linked; a routed run's summary starts with "via <provider>" (and what it escalated from), an unrouted one shows nothing extra | `state.runs_since(run start)` |
 
 Two properties of `cmd_overnight` shape the slots panel. A batch is
 waited on as a whole, so a slot whose repo finished early stays on screen

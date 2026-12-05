@@ -443,6 +443,25 @@ class TestBuildLive(unittest.TestCase):
         self.assertEqual(d["limit"]["level"], "ok")
 
 
+class TestRunRow(unittest.TestCase):
+    def test_a_routed_run_carries_its_provider_and_escalation(self):
+        row = live._run_row(state.Run(
+            repo="o/r", mode="tend", outcome="tend",
+            timestamp="2026-07-19T00:00:00+00:00",
+            provider="claude-sub", escalated_from="local:refusal",
+        ))
+        self.assertEqual(row["provider"], "claude-sub")
+        self.assertEqual(row["escalated_from"], "local:refusal")
+
+    def test_an_unrouted_run_carries_none(self):
+        row = live._run_row(state.Run(
+            repo="o/r", mode="tend", outcome="tend",
+            timestamp="2026-07-19T00:00:00+00:00",
+        ))
+        self.assertIsNone(row["provider"])
+        self.assertIsNone(row["escalated_from"])
+
+
 class TestLiveEndpoints(unittest.TestCase):
     def _get(self, path, build_live=None):
         handler = dashboard._DashboardHandler.__new__(dashboard._DashboardHandler)

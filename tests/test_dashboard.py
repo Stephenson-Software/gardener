@@ -565,6 +565,29 @@ class TestBuildStatus(unittest.TestCase):
         self.assertTrue(result["multi_device"])
         self.assertEqual([r["device"] for r in result["runs"]], ["phone", "box"])
 
+    def test_runs_carry_their_routing_provider_and_mark_the_payload_routed(self):
+        # The Provider column shows only when some run was routed, the
+        # same way the Device column shows only for several devices.
+        db = self.state_dir / "gardener.sqlite3"
+        state.record_run(state.Run(repo="owner/a", mode="tend", outcome="tend",
+                                   timestamp="2026-07-19T00:00:00+00:00"), db_path=db)
+        state.record_run(state.Run(repo="owner/b", mode="tend", outcome="tend",
+                                   timestamp="2026-07-19T01:00:00+00:00",
+                                   provider="claude-sub",
+                                   escalated_from="local:refusal"), db_path=db)
+        result = dashboard.build_status(state_dir=self.state_dir)
+        self.assertTrue(result["routed"])
+        self.assertEqual(
+            [(r["provider"], r["escalated_from"]) for r in result["runs"]],
+            [("claude-sub", "local:refusal"), (None, None)],
+        )
+
+    def test_runs_without_routing_are_not_marked_routed(self):
+        self._record_on("box", "2026-07-19T00:00:00+00:00")
+        result = dashboard.build_status(state_dir=self.state_dir)
+        self.assertFalse(result["routed"])
+        self.assertIsNone(result["runs"][0]["provider"])
+
     def test_stats_cover_the_session_not_the_run_limit_window(self):
         """The panel these feed names the window it shows, so the numbers
         have to be that window: a fixed row count reaches back into a

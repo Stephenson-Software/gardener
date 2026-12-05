@@ -530,6 +530,10 @@ def _run_row(run: state.Run) -> dict:
         "duration_ms": run.duration_ms,
         "cost_usd": round(run.cost_usd, 2) if run.cost_usd is not None else None,
         "summary": _clip(run.gap_summary or "", 600),
+        # None unless provider routing was on for the run; the page shows
+        # them only when set.
+        "provider": run.provider,
+        "escalated_from": run.escalated_from,
     }
 
 
@@ -936,6 +940,7 @@ LIVE_PAGE_HTML = r"""<!doctype html>
   .row summary { cursor: pointer; color: var(--muted); list-style: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row summary::-webkit-details-marker { display: none; }
   .row details[open] summary { white-space: normal; color: var(--text); }
+  .row .via { color: var(--muted); font-size: .85em; }
   .row .repo { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   @media (max-width: 720px) {
     main { padding: 1rem; }
@@ -1113,6 +1118,7 @@ function renderSlots() {
     if (a.output_tokens) meta.push(`${(a.output_tokens / 1000).toFixed(1)}k tokens out`);
     if (res && res.cost_usd != null) meta.push(money(res.cost_usd));
     if (a.model) meta.push(esc(a.model.replace(/^claude-/, "")));
+    if (res && res.provider) meta.push(viaText(res));
 
     let body = "";
     if (limited) {
@@ -1191,8 +1197,15 @@ function renderFeed() {
       <span class="repo">${repoLink(x.repo)}</span>
       <span class="muted num dur">${x.duration_ms ? dur(x.duration_ms / 1000) : "—"}</span>
       <span class="muted num">${money(x.cost_usd)}</span>
-      <details><summary>${linkRefs(x.summary, x.repo)}</summary></details>
+      <details><summary>${x.provider ? `<span class="via">${viaText(x)}</span> ` : ""}${linkRefs(x.summary, x.repo)}</summary></details>
     </div>`).join("");
+}
+
+// The routing provider a finished run went through, and what it escalated
+// from; only called when routing recorded one (docs/HARNESSES.md).
+function viaText(x) {
+  return "via " + esc(x.provider)
+    + (x.escalated_from ? " (escalated from " + esc(x.escalated_from.split(",").join(", ")) + ")" : "");
 }
 
 // Clocks tick every second between polls, from the last payload.

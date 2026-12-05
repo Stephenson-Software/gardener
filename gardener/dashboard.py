@@ -762,6 +762,11 @@ def build_status(
                 "tokens": r.counted_tokens,
                 "cache_read_tokens": r.cache_read_tokens,
                 "device": r.device,
+                # The routing provider that produced the run and the ones
+                # tried before it (comma-separated `name:trigger`), both
+                # None when routing was off for it (docs/HARNESSES.md).
+                "provider": r.provider,
+                "escalated_from": r.escalated_from,
             }
             for r in runs
         ],
@@ -770,6 +775,10 @@ def build_status(
         # single device's store (every local one) would repeat one name
         # down the whole table.
         "multi_device": len({r.device for r in runs if r.device}) > 1,
+        # Whether any run above went through provider routing, so the page
+        # shows a Provider column only then, the same way as the Device
+        # column: a device with routing off would show a column of dashes.
+        "routed": any(r.provider for r in runs),
         # Named `session_*` rather than the `recent_*` these replaced: the
         # numbers now mean a different window, and a renamed key breaks a
         # `curl /api/status | jq` check loudly, where a silently
@@ -1004,7 +1013,8 @@ __LIGHT_THEME_TOKENS__
   th { color: var(--muted); font-weight: 500; font-size: 0.75rem; text-transform: uppercase; }
   td.repo { white-space: nowrap; font-family: var(--mono); font-size: 0.8rem; }
   td.summary { color: var(--text); }
-  td.device { white-space: nowrap; color: var(--muted); }
+  td.device, td.provider { white-space: nowrap; color: var(--muted); }
+  td.provider .esc { display: block; white-space: normal; font-size: 0.78rem; }
   /* Log-backed panels a hub has no data for; see renderHubChrome. */
   .is-hub .log-panel, .is-hub #live-link, .is-hub #cycle, .is-hub #budget, .is-hub #batch { display: none; }
   body:not(.is-hub) #hub-live { display: none; }
@@ -1356,7 +1366,7 @@ __LIGHT_THEME_TOKENS__
        each short field took a whole line of its own and a run card was
        eight lines tall. td.dur needs listing for the same reason: an
        unlisted cell keeps order 0 and lands above the repo name. */
-    td.time, td.mode, td.outcome, td.dur, td.cost, td.device {
+    td.time, td.mode, td.outcome, td.dur, td.cost, td.device, td.provider {
       order: 2; flex: 0 0 auto; width: auto; font-size: 0.78rem;
     }
     td.time::before, td.cost::before { content: none; }
@@ -1535,6 +1545,7 @@ __LIGHT_THEME_TOKENS__
         <th scope="col">Time</th><th scope="col">Repo</th><th scope="col">Mode</th>
         <th scope="col">Outcome</th><th scope="col">Time taken</th><th scope="col">Cost</th>
         <th scope="col">Summary</th>
+        <th scope="col" class="provider-col" hidden>Provider</th>
         <th scope="col" class="device-col" hidden>Device</th>
       </tr></thead>
       <tbody id="runs"></tbody>
@@ -2780,10 +2791,15 @@ function renderStatus(data) {
   // Guarded by a signature for the same reason the garden table is: an
   // unconditional rebuild destroys any text selection within 4 s (#126).
   const multiDevice = !!data.multi_device;
-  const runsSig = JSON.stringify([filt, multiDevice, data.runs.map(r => r.id ?? r.timestamp + r.repo)]);
+  // Shown only when some run went through provider routing, as the
+  // Device column is only when the runs span devices.
+  const routed = !!data.routed;
+  const cols = 7 + (multiDevice ? 1 : 0) + (routed ? 1 : 0);
+  const runsSig = JSON.stringify([filt, multiDevice, routed, data.runs.map(r => r.id ?? r.timestamp + r.repo)]);
   if (runsSig !== lastRunsSig) {
     lastRunsSig = runsSig;
     for (const th of document.querySelectorAll("#runs-panel .device-col")) th.hidden = !multiDevice;
+    for (const th of document.querySelectorAll("#runs-panel .provider-col")) th.hidden = !routed;
     let lastDay = null;
     document.getElementById("runs").innerHTML = data.runs.map(r => {
       // A muted separator whenever the calendar day changes, so four days
@@ -2793,7 +2809,7 @@ function renderStatus(data) {
       // "Nov 20 08:00 PM" for anyone west of Greenwich.
       const day = localDay(r.timestamp);
       const sep = day && day !== lastDay && lastDay !== null
-        ? `<tr class="is-empty day-sep" role="row"><td colspan="${multiDevice ? 8 : 7}" role="cell">${esc(day)}</td></tr>` : "";
+        ? `<tr class="is-empty day-sep" role="row"><td colspan="${cols}" role="cell">${esc(day)}</td></tr>` : "";
       lastDay = day;
       return sep + `
       <tr role="row">
@@ -2804,9 +2820,10 @@ function renderStatus(data) {
         <td class="dur num" role="cell" data-label="Time taken">${esc(fmtDur(r.duration_ms))}</td>
         <td class="cost" role="cell" data-label="Cost">${fmtCost(r.cost_usd)}${fmtTok(r.tokens)}</td>
         <td class="summary" role="cell" data-label="Summary">${linkifyRefs(r.summary, r.repo)}</td>
+        ${routed ? `<td class="provider" role="cell" data-label="Provider">${esc(r.provider || "—")}${r.escalated_from ? `<span class="esc">escalated from ${esc(r.escalated_from.split(",").join(", "))}</span>` : ""}</td>` : ""}
         ${multiDevice ? `<td class="device" role="cell" data-label="Device">${esc(r.device || "—")}</td>` : ""}
       </tr>`;
-    }).join("") || `<tr class="is-empty" role="row"><td colspan="${multiDevice ? 8 : 7}" class="empty" role="cell">no runs recorded yet</td></tr>`;
+    }).join("") || `<tr class="is-empty" role="row"><td colspan="${cols}" class="empty" role="cell">no runs recorded yet</td></tr>`;
   }
 
   renderLog(data);
