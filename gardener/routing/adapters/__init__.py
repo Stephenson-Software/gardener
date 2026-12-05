@@ -2,7 +2,8 @@
 
 | Port               | Adapters                                   |
 |--------------------|--------------------------------------------|
-| ProviderKind       | ClaudeCodeKind, CommandKind                |
+| ProviderKind       | ClaudeCodeKind, CommandKind,               |
+|                    | AnthropicEndpointKind                      |
 | HealthProbe        | HttpHealthProbe, AssumeHealthy             |
 | Readiness          | DispatchReadiness                          |
 | RepoProfiler       | FilesystemProfiler                         |
@@ -13,6 +14,7 @@
 """
 from typing import Mapping
 
+from gardener.routing.adapters.anthropic_endpoint_kind import AnthropicEndpointKind
 from gardener.routing.adapters.assume_healthy import AssumeHealthy
 from gardener.routing.adapters.claude_code_kind import ClaudeCodeKind
 from gardener.routing.adapters.command_kind import CommandKind
@@ -26,10 +28,10 @@ from gardener.routing.adapters.semaphore_limiter import PROVIDER_SLOTS, Semaphor
 from gardener.routing.adapters.stderr_observer import StderrObserver
 
 #: The provider kinds a routing file may name. A new kind of provider is one more entry.
-DEFAULT_KINDS: Mapping = {k.name: k for k in (ClaudeCodeKind(), CommandKind())}
+DEFAULT_KINDS: Mapping = {k.name: k for k in (ClaudeCodeKind(), CommandKind(), AnthropicEndpointKind())}
 
 __all__ = [
-    "DEFAULT_KINDS", "PROVIDER_SLOTS", "ROUTING_ENV", "AssumeHealthy", "ClaudeCodeKind", "CommandKind",
+    "DEFAULT_KINDS", "PROVIDER_SLOTS", "ROUTING_ENV", "AnthropicEndpointKind", "AssumeHealthy", "ClaudeCodeKind", "CommandKind",
     "DispatchReadiness", "DispatchRunner", "FilesystemProfiler", "HttpHealthProbe", "JsonFileSource",
     "NullObserver", "SemaphoreLimiter", "StderrObserver", "default_routing_path",
 ]

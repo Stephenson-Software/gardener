@@ -10,6 +10,11 @@ harness from `GARDENER_HARNESS` (env first, then `notify.env`):
 
 - `claude-code` (the default, and the only harness before this existed):
   `run_claude`, unchanged. Everything below this section describes it.
+  A `HarnessConfig.endpoint` (routing's `anthropic-endpoint` provider kind,
+  `endpoint.py`) points the same Claude Code at an Anthropic-compatible
+  endpoint through the child's environment only: same argv, same tool
+  scoping, and no run without the endpoint's key, so the subscription
+  login is never used in its place.
 - `command`: `run_command_harness` runs `GARDENER_HARNESS_COMMAND` (split with
   `shlex`, never a shell) in the target clone, with the prompt on stdin and
   the mode's `ModeSpec` as JSON in `GARDENER_HARNESS_SPEC`. This is how a
@@ -350,6 +355,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+from gardener.endpoint import AnthropicEndpoint
 from gardener.transcript import start_transcript_watcher
 
 CLAUDE_BIN = "claude"
@@ -861,6 +867,7 @@ def run_claude(
     auth_backoff_seconds: tuple[int, ...] = AUTH_RETRY_BACKOFF_SECONDS,
     sleep_fn=time.sleep,
     claude_bin: str = CLAUDE_BIN,
+    endpoint: Optional[AnthropicEndpoint] = None,
 ) -> DispatchResult:
     """Dispatch one headless `claude -p` run and block until it finishes,
     retrying a limited number of times if — and only if — the run failed
@@ -896,13 +903,18 @@ def run_claude(
     no DispatchResult to retry. For both, the protection that actually
     matters is `cmd_overnight` aborting the batch with the resume cursor
     withheld, so the next invocation re-attempts them for real.
+
+    An `endpoint` run is never auth-retried either: see
+    `endpoint_key_rejected`.
     """
     attempts = len(auth_backoff_seconds) + 1
     for attempt in range(attempts):
         result = _run_claude_once(
             mode, prompt, cwd, add_dirs=add_dirs, model=model, timeout=timeout, mode_spec=mode_spec,
-            claude_bin=claude_bin,
+            claude_bin=claude_bin, endpoint=endpoint,
         )
+        if result.auth_failed and endpoint is not None:
+            return endpoint_key_rejected(result, endpoint)
         if not result.auth_failed or attempt == attempts - 1:
             return result
         delay = auth_backoff_seconds[attempt]
@@ -913,6 +925,22 @@ def run_claude(
         )
         sleep_fn(delay)
     return result  # unreachable; the loop always returns
+
+
+def endpoint_key_rejected(result: DispatchResult, endpoint: AnthropicEndpoint) -> DispatchResult:
+    """An endpoint run that failed to authenticate, made final at once: no
+    auth retry. The backoff above is calibrated for the subscription's OAuth
+    token, which refreshes itself; an endpoint's key is a fixed value that a
+    wait never fixes, and with routing on the next provider is ready now.
+    The result stays `blocked`, so routing escalates on it (`blocked` is in
+    the default `escalate_on`), and if no provider is left, `cmd_overnight`
+    stops the batch with its resume cursor withheld, as for any other
+    device-wide failure, instead of failing and alerting once per repo. The
+    reason names the key's variable, never the key."""
+    return replace(result, blocked=True, failure_reason=(
+        f"failed to authenticate to the endpoint {endpoint.base_url}: it rejected the key in "
+        f"${endpoint.api_key_env}. Not retried; check that variable's value"
+    ))
 
 
 # Process groups of the agents currently running, so a signal that stops
@@ -1027,6 +1055,7 @@ def _run_claude_once(
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
     mode_spec: Optional[ModeSpec] = None,
     claude_bin: str = CLAUDE_BIN,
+    endpoint: Optional[AnthropicEndpoint] = None,
 ) -> DispatchResult:
     """One single `claude -p` invocation, with no retry — `run_claude`'s
     body before auth retries were added, unchanged apart from setting
@@ -1042,6 +1071,15 @@ def _run_claude_once(
     argv = _build_invocation(
         mode, prompt, add_dirs or [], model=model, mode_spec=mode_spec, claude_bin=claude_bin
     )
+    # An Anthropic-compatible endpoint (`endpoint.py`) is reached through the
+    # child's environment only: its key is read from the variable it names
+    # here, at spawn time, and never enters argv, a result or a log line.
+    spawn_env = {}
+    if endpoint is not None:
+        try:
+            spawn_env["env"] = endpoint.child_env()
+        except ValueError as e:
+            raise DispatchError(f"endpoint {endpoint.base_url}: {e}") from None
 
     # Started right before the blocking call below so the poll runs
     # concurrently with the real dispatch, not before or after it — see
@@ -1056,7 +1094,7 @@ def _run_claude_once(
         # In its own process group, so a timeout also kills what `claude`
         # started (a tend's builds and test runs), not just `claude` itself
         # (gardener#187; see `_run_in_process_group`).
-        proc = _run_in_process_group(argv, cwd=str(cwd), timeout=timeout)
+        proc = _run_in_process_group(argv, cwd=str(cwd), timeout=timeout, **spawn_env)
     except subprocess.TimeoutExpired as e:
         duration_ms = int((time.monotonic() - start) * 1000)
         return DispatchResult(
@@ -1176,6 +1214,10 @@ class HarnessConfig:
     unscoped_modes: frozenset = frozenset()
     claude_bin: str = CLAUDE_BIN
     model: Optional[str] = None
+    #: Claude Code pointed at an Anthropic-compatible endpoint instead of the
+    #: subscription (`endpoint.py`); set by the routing `anthropic-endpoint`
+    #: provider kind. Holds the key's variable name, never the key.
+    endpoint: Optional[AnthropicEndpoint] = None
     align_timeout: int = DEFAULT_TIMEOUT_SECONDS
     tend_timeout: int = TEND_DEFAULT_TIMEOUT_SECONDS
     create_dev_loop_timeout: int = CREATE_DEV_LOOP_TIMEOUT_SECONDS
@@ -1314,6 +1356,10 @@ def check_harness_ready(mode: Mode, config: HarnessConfig) -> None:
                 f"`{config.claude_bin}` not found — install Claude Code CLI first, or point "
                 f"{CLAUDE_BIN_ENV} at it"
             )
+        if config.endpoint is not None:
+            problem = config.endpoint.readiness_problem()
+            if problem:
+                raise DispatchError(f"endpoint {config.endpoint.base_url}: {problem}")
         return
     if shutil.which(config.command[0]) is None:
         raise DispatchError(f"agent command `{config.command[0]}` not found ({COMMAND_ENV})")
@@ -1363,6 +1409,7 @@ def run_agent(
         return run_claude(
             mode, prompt, cwd, add_dirs=add_dirs, model=model, timeout=timeout, mode_spec=mode_spec,
             claude_bin=config.claude_bin,
+            **({"endpoint": config.endpoint} if config.endpoint is not None else {}),
         )
     return run_command_harness(
         mode,

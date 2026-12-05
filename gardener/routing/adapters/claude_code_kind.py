@@ -25,4 +25,4 @@ class ClaudeCodeKind:
     def harness_config(self, provider: Provider, base: HarnessConfig) -> HarnessConfig:
         return dataclasses.replace(base, harness=Harness.CLAUDE_CODE, command=(),
                                    claude_bin=provider.settings.get("claude_bin", CLAUDE_BIN),
-                                   model=provider.settings.get("model"))
+                                   model=provider.settings.get("model"), endpoint=None)

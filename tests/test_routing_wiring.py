@@ -278,6 +278,114 @@ class CommandProviderScopeTests(Tmp):
         self.assertEqual(res.provider, "orket")
 
 
+class EndpointProviderTests(Tmp):
+    """An `anthropic-endpoint` provider is Claude Code with the endpoint in its
+    environment: same argv as a subscription run, the key read from the
+    variable the routing file names, and no run at all without that key."""
+
+    KEY = "sk-test-not-a-real-key"
+    RAW = {
+        "providers": {
+            "gpu": {"harness": "anthropic-endpoint", "base_url": "http://gpu-host:8080", "api_key_env": "GPU_KEY",
+                    "model": "local-coder", "cost": "free", "local": True, "context_tokens": 32768, "modes": ALL},
+            "claude-sub": {"harness": "claude-code", "modes": ALL},
+        },
+        "rules": [{"providers": ["gpu", "claude-sub"]}],
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.write_routing(self.RAW)
+        env = patch.dict(os.environ, {"GPU_KEY": self.KEY, "ANTHROPIC_AUTH_TOKEN": "ambient",
+                                      "CLAUDE_CODE_OAUTH_TOKEN": "ambient"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def run_routed(self, mode=Mode.REPORT, **kw):
+        with redirect_stderr(io.StringIO()) as err:
+            res = run_agent(mode, "p", self.clone, harness_config=HarnessConfig(), repo="o/r",
+                            routing_path=self.routing_file, **kw)
+        return res, err.getvalue()
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_the_endpoint_reaches_claude_through_its_environment_only(self, mock_run):
+        mock_run.return_value = ok_json(cost=0.4)
+        res, err = self.run_routed(mode=Mode.TEND, mode_spec=dispatch.tend_mode_spec(False))
+        argv, env = mock_run.call_args.args[0], mock_run.call_args.kwargs["env"]
+        self.assertEqual(argv[0], dispatch.CLAUDE_BIN)
+        self.assertEqual(argv[argv.index("--model") + 1], "local-coder")
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], dispatch.tend_mode_spec(False).permission_mode)
+        self.assertEqual((env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_API_KEY"], env["ANTHROPIC_MODEL"],
+                          env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]),
+                         ("http://gpu-host:8080", self.KEY, "local-coder", "32768"))
+        self.assertNotIn("ANTHROPIC_AUTH_TOKEN", env)       # an ambient token would win over the endpoint's key
+        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", env)
+        self.assertNotIn(self.KEY, " ".join(argv))
+        self.assertEqual(res.provider, "gpu")
+        self.assertIsNone(res.cost_usd)                     # `free`: Claude Code's price is for a Claude model
+        self.assertNotIn(self.KEY, err + repr(res))
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_a_missing_key_skips_the_provider_instead_of_using_the_subscription(self, mock_run):
+        os.environ.pop("GPU_KEY")
+        mock_run.return_value = ok_json()
+        res, err = self.run_routed()
+        self.assertEqual(mock_run.call_count, 1)
+        self.assertNotIn("env", mock_run.call_args.kwargs)   # the subscription provider, inheriting as before
+        self.assertEqual(res.provider, "claude-sub")
+        self.assertIn("skipped gpu", err)
+        self.assertIn("$GPU_KEY is not set", err)
+        self.health.assert_not_called()
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_endpoint_failures_escalate_like_any_other_provider(self, mock_run):
+        mock_run.side_effect = [completed(stdout="", returncode=75), ok_json()]
+        res, _ = self.run_routed()
+        self.assertIn("env", mock_run.call_args_list[0].kwargs)
+        self.assertNotIn("env", mock_run.call_args_list[1].kwargs)
+        self.assertEqual((res.provider, res.escalated_from), ("claude-sub", ("gpu:tempfail",)))
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_a_rejected_key_escalates_to_the_next_provider_at_once(self, mock_run):
+        """The endpoint answers 401: no auth retry and no backoff sleep on it, straight to the
+        next provider. `run_claude`'s default sleep is bound at import, so the wrapper below
+        hands it a recorder; a regression shows up as recorded sleeps, not a slow test."""
+        slept, real = [], dispatch.run_claude
+        rejected = completed({"result": "Invalid API key \u00b7 Fix external API key", "is_error": True,
+                              "total_cost_usd": 0.0}, returncode=1)
+        mock_run.side_effect = [rejected, ok_json(cost=0.3)]
+        with patch("gardener.dispatch.run_claude",
+                   side_effect=lambda *a, **kw: real(*a, sleep_fn=slept.append, **kw)):
+            res, err = self.run_routed()
+        self.assertEqual(slept, [])
+        self.assertEqual(mock_run.call_count, 2)
+        self.assertIn("env", mock_run.call_args_list[0].kwargs)
+        self.assertNotIn("env", mock_run.call_args_list[1].kwargs)
+        self.assertTrue(res.ok)
+        self.assertEqual((res.provider, res.escalated_from), ("claude-sub", ("gpu:blocked",)))
+        self.assertIn("gpu ended with blocked; escalating to claude-sub", err)
+        self.assertNotIn(self.KEY, err + repr(res))
+
+    def test_check_harness_ready_names_the_variable_not_the_key(self):
+        config = routing.AnthropicEndpointKind().harness_config(
+            routing.parse_config(self.RAW, routing.DEFAULT_KINDS).providers["gpu"], HarnessConfig())
+        dispatch.check_harness_ready(Mode.TEND, config)
+        os.environ["GPU_KEY"] = ""
+        with self.assertRaises(DispatchError) as cm:
+            dispatch.check_harness_ready(Mode.TEND, config)
+        self.assertIn("$GPU_KEY", str(cm.exception))
+
+    def test_a_key_that_vanishes_before_spawn_fails_without_spawning(self):
+        config = routing.AnthropicEndpointKind().harness_config(
+            routing.parse_config(self.RAW, routing.DEFAULT_KINDS).providers["gpu"], HarnessConfig())
+        os.environ.pop("GPU_KEY")
+        with patch("gardener.dispatch._run_in_process_group") as mock_run, \
+             patch("gardener.dispatch.start_transcript_watcher"):
+            with self.assertRaises(DispatchError):
+                dispatch.run_claude(Mode.REPORT, "p", self.clone, endpoint=config.endpoint)
+        mock_run.assert_not_called()
+
+
 class CheckRoutingReadyTests(unittest.TestCase):
     def test_ready_when_one_trusted_provider_can_run(self):
         config = routing.parse_config(ROUTING, routing.DEFAULT_KINDS)
