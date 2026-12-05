@@ -301,18 +301,20 @@ The routing file is `routing.json` in the state directory
 |---|---|
 | `providers.<name>.harness` | `claude-code` (default), `command` or `anthropic-endpoint` (its keys are in [Pick your provider](#pick-your-provider)); `claude_bin`, `command` and `model` are the same as `GARDENER_CLAUDE_BIN`, `GARDENER_HARNESS_COMMAND` and `GARDENER_HARNESS_MODEL` for this provider. A provider with no `model` passes none (an explicit `--model` still wins). A key the provider's harness doesn't take (`claude_bin` on a `command` provider, a typo) is rejected |
 | `cost` | `free`, `subscription` (default) or `metered`; anything else is rejected. A `free` provider's runs are recorded with no cost (below) |
-| `local` | Runs on hardware you control. A `local_only` repo only ever goes to these |
-| `concurrency` | Most simultaneous runs this provider gets from one gardener process (default 1) |
-| `context_tokens` | Its context window (default 200000). It's skipped for a repo whose estimated size is over `context_multiple` (default 8) times this. An `anthropic-endpoint` provider also hands it to Claude Code as `CLAUDE_CODE_MAX_CONTEXT_TOKENS` |
+| `local` | `true` if it runs on hardware you control (default `false`). A `local_only` repo only ever goes to these. Must be a JSON `true`/`false`: a string such as `"false"` is rejected, not read as true |
+| `concurrency` | Most simultaneous runs this provider gets from one gardener process (default 1; a positive whole number) |
+| `context_tokens` | Its context window (default 200000; a positive whole number). It's skipped for a repo whose estimated size is over `context_multiple` (default 8) times this. An `anthropic-endpoint` provider also hands it to Claude Code as `CLAUDE_CODE_MAX_CONTEXT_TOKENS` |
 | `modes` | Modes it's trusted with (`*` for all). Set from evidence, such as a capability eval run against the provider |
 | `max_tier` | Largest repo tier it's trusted with: `S`, `M` or `L` (default) |
 | `health_url` | Optional. Probed before each run (3 s). Unreachable, `{"ok": false}` or `{"paused": true}` skips it |
 | `rules` | First rule matching (mode, tier) gives the ordered provider list. A rule's `modes` and `tiers` default to `["*"]`. A run no rule (or repo override) matches is refused |
-| `repos.<owner/name>` | `tier` (override the profile), `providers` (pin a list), `local_only` |
+| `repos.<owner/name>` | `tier` (override the profile), `providers` (pin a list), `local_only` (`true`/`false`) |
 | `tier_tokens` | Tier bounds in estimated tokens (default `{"S": 60000, "M": 400000}`) |
 | `context_multiple` | How many times its `context_tokens` a repo's estimated size may be before a provider is skipped (default 8) |
 | `escalate_on` | Which of `blocked`, `timeout`, `tempfail` (exit 75), `error` move a run to the next provider (default all four) |
 | `providers.<name>.budget` | Optional caps, e.g. `{"runs_per_day": 20, "tokens_per_week": 5000000}`. Keys are `runs` or `tokens`, `_per_`, `hour`, `day` or `week`; values positive whole numbers. See [Budgets](#budgets) |
+
+Every list (`modes`, `tiers`, `providers`, `escalate_on`) must be a JSON list of strings; a bare string is rejected rather than split into letters. A value of the wrong type anywhere is an `error: routing file: ...` naming the key, not a traceback.
 
 **How a run is routed.** `run_agent` profiles the clone (text files outside
 build/vendor directories, about 4 bytes per token) into tier S, M or L,

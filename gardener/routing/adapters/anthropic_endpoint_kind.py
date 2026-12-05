@@ -29,7 +29,8 @@ class AnthropicEndpointKind:
         problem = base_url_problem(settings["base_url"]) or env_name_problem(settings["api_key_env"])
         if problem:
             raise RoutingError(f"{where}: {problem}")
-        if settings.get("auth_header", DEFAULT_AUTH_HEADER) not in AUTH_HEADERS:
+        auth_header = settings.get("auth_header", DEFAULT_AUTH_HEADER)
+        if not isinstance(auth_header, str) or auth_header not in AUTH_HEADERS:
             raise RoutingError(f"{where}: auth_header must be one of {sorted(AUTH_HEADERS)}")
         for key in ("model", "small_model", "claude_bin"):
             if key in settings and not (isinstance(settings[key], str) and settings[key]):

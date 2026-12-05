@@ -30,8 +30,11 @@ discovers and runs the same tests. CI keeps the prefixed form.
 (`gardener/routing/`, docs/rfcs/provider-routing.md) layer by layer. The
 core and `RoutingService` run against a fake for each port, with no
 patching: routing-file validation (including that a routing file can never
-widen a `command` harness's unscoped modes, and that a new provider kind
-plugs in without core changes), rule matching, per-repo
+widen a `command` harness's unscoped modes, that a new provider kind
+plugs in without core changes, that a value of the wrong type anywhere is
+a `RoutingError` rather than a stray `ValueError`/`TypeError` or a silent
+misreading such as `"local": "false"` counting as local, and that every
+routing file shown in docs/HARNESSES.md still parses), rule matching, per-repo
 tier/provider/`local_only` overrides, context and tier filters, readiness
 before health, a paused provider being skipped, per-provider budgets
 (`budget` parsing and its rejected shapes, an exhausted runs or tokens

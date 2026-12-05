@@ -179,6 +179,74 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaises(RoutingError):
                     parse(raw)
 
+    def test_malformed_values_are_routing_errors_not_crashes(self):
+        # Each of these used to escape parse_config as a ValueError,
+        # TypeError or AttributeError: a traceback from `gardener route`,
+        # and past dispatch.load_routing, which only catches RoutingError.
+        bad = {
+            "providers not an object": {"providers": "claude-sub"},
+            "concurrency not a number": {"providers": {"a": {"concurrency": "two"}}},
+            "context_tokens not a number": {"providers": {"a": {"context_tokens": "big"}}},
+            "rules not a list": {"providers": {"a": {}}, "rules": {"providers": ["a"]}},
+            "rule not an object": {"providers": {"a": {}}, "rules": ["a"]},
+            "repos not an object": {"providers": {"a": {}}, "repos": ["o/r"]},
+            "repo override not an object": {"providers": {"a": {}}, "repos": {"o/r": "a"}},
+            "tier_tokens not an object": {"providers": {"a": {}}, "tier_tokens": [1]},
+            "tier_tokens value not a number": {"providers": {"a": {}}, "tier_tokens": {"S": "x"}},
+            "context_multiple not a number": {"providers": {"a": {}}, "context_multiple": "lots"},
+            "auth_header not a string": {"providers": {"a": dict(ENDPOINT, auth_header=["bearer"])}},
+        }
+        for label, raw in bad.items():
+            with self.subTest(label):
+                with self.assertRaises(RoutingError):
+                    parse(raw)
+
+    def test_values_that_were_silently_misread_are_rejected(self):
+        # Accepted before, and read as something else: "false" is truthy, so
+        # `"local": "false"` made a cloud provider eligible for a local_only
+        # repo; a bare string where a list belongs was split into letters;
+        # a zero or negative concurrency was quietly treated as 1.
+        bad = {
+            "local as a string": {"providers": {"a": {"local": "false"}}},
+            "local_only as a string": {"providers": {"a": {}}, "repos": {"o/r": {"local_only": "no"}}},
+            "concurrency 0": {"providers": {"a": {"concurrency": 0}}},
+            "concurrency negative": {"providers": {"a": {"concurrency": -1}}},
+            "concurrency fractional": {"providers": {"a": {"concurrency": 1.5}}},
+            "concurrency boolean": {"providers": {"a": {"concurrency": True}}},
+            "context_tokens 0": {"providers": {"a": {"context_tokens": 0}}},
+            "health_url not a string": {"providers": {"a": {"health_url": 5}}},
+            "provider modes a string": {"providers": {"a": {"modes": "tend"}}},
+            "rule modes a string": {"providers": {"a": {}}, "rules": [{"modes": "report", "providers": ["a"]}]},
+            "rule providers a string": {"providers": {"a": {}}, "rules": [{"providers": "a"}]},
+            "rule tiers a string": {"providers": {"a": {}}, "rules": [{"tiers": "S", "providers": ["a"]}]},
+            "repo providers a string": {"providers": {"a": {}}, "repos": {"o/r": {"providers": "a"}}},
+            "escalate_on a string": {"providers": {"a": {}}, "escalate_on": "blocked"},
+            "tier_tokens unknown tier": {"providers": {"a": {}}, "tier_tokens": {"XL": 9}},
+            "context_multiple 0": {"providers": {"a": {}}, "context_multiple": 0},
+        }
+        for label, raw in bad.items():
+            with self.subTest(label):
+                with self.assertRaises(RoutingError):
+                    parse(raw)
+
+    def test_a_string_local_flag_never_routes_a_local_only_repo_to_the_cloud(self):
+        raw = {"providers": {"cloud": {"local": "false"}}, "rules": [{"providers": ["cloud"]}],
+               "repos": {"o/private": {"local_only": True}}}
+        with self.assertRaises(RoutingError) as cm:
+            parse(raw)
+        self.assertIn("local must be true or false", str(cm.exception))
+
+    def test_the_documented_examples_parse(self):
+        # Every routing file shown in docs/HARNESSES.md, so tightening the
+        # parser can't reject what the docs tell an operator to write.
+        text = (Path(__file__).resolve().parent.parent / "docs" / "HARNESSES.md").read_text()
+        blocks = [b.split("```", 1)[0] for b in text.split("```json\n")[1:]]
+        examples = [json.loads(b) for b in blocks if '"providers"' in b]
+        self.assertTrue(examples)
+        for raw in examples:
+            with self.subTest(providers=sorted(raw["providers"])):
+                parse(raw)
+
     def test_parse_anthropic_endpoint_provider(self):
         c = parse({"providers": {"gpu": ENDPOINT}, "rules": [{"providers": ["gpu"]}]})
         p = c.providers["gpu"]
