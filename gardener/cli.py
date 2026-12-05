@@ -1785,6 +1785,18 @@ def _overnight_preflight(
     return False, waited or 0.0
 
 
+def _tokens_recorded_since(since: datetime, db_path: Optional[Path] = None) -> int:
+    """Counted tokens (`state.COUNTED_TOKENS_SQL`) of every run recorded at
+    or after `since`, for `overnight --max-tokens`. A run with no usage
+    reported counts 0. Never raises: an unreadable store reads as 0 rather
+    than ending the night — the time budget still bounds it."""
+    try:
+        return sum(r.counted_tokens or 0 for r in state.runs_since(since, db_path=db_path))
+    except (OSError, sqlite3.Error) as e:
+        print(f"gardener: overnight: could not read token usage (non-fatal): {e}", file=sys.stderr)
+        return 0
+
+
 def cmd_overnight(args: argparse.Namespace) -> int:
     """Tend every repo in the garden, one after another, within an overall
     time budget — the "tend to my garden while I sleep" entry point. See
@@ -2085,8 +2097,23 @@ def cmd_overnight(args: argparse.Namespace) -> int:
         batches = overnight.batch_repos(order, concurrency)
     pending_batches = list(batches)
     waited_for_reset = False
+    max_runs = getattr(args, "max_runs", None)
+    max_tokens = getattr(args, "max_tokens", None)
+    # Whole seconds, like the `state.now_iso()` timestamps it is compared
+    # with: a run recorded in this same second must count.
+    run_started_at = datetime.now(timezone.utc).replace(microsecond=0)
     while pending_batches:
         repo_batch = pending_batches.pop(0)
+        # `--max-runs`/`--max-tokens`: caps on starting another batch, checked
+        # before the time budget (overnight.cap_stop_reason). Neither set is
+        # no check at all.
+        dispatched = sum(1 for outcome in outcomes if not outcome.locked)
+        tokens_used = _tokens_recorded_since(run_started_at, args.state_db) if max_tokens is not None else 0
+        cap_reason = overnight.cap_stop_reason(dispatched, tokens_used, max_runs, max_tokens)
+        if cap_reason:
+            print(f"gardener: overnight stopping — {cap_reason}", file=sys.stderr)
+            break
+        repo_batch = overnight.cap_batch(repo_batch, dispatched, max_runs)
         elapsed = time.monotonic() - start_time
         # Checked once per batch, not once per repo: a batch's own
         # wall-clock time is bounded by one repo's tend timeout
@@ -2949,6 +2976,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip the one tiny Claude call made before the run to learn whether the "
              "subscription can be used right now (on by default — see docs/OVERNIGHT.md's "
              "'Usage limits' section)",
+    )
+    overnight_parser.add_argument(
+        "--max-runs", dest="max_runs", type=positive_count, default=None,
+        help="Stop starting new repos once this many have been dispatched this run "
+             "(default: no cap; the time budget still applies)",
+    )
+    overnight_parser.add_argument(
+        "--max-tokens", dest="max_tokens", type=positive_count, default=None,
+        help="Stop starting new repos once runs recorded this run have used this many tokens "
+             "(input + output + cache writes; default: no cap). A batch already started "
+             "finishes, so this can be overshot by one batch",
     )
     overnight_parser.add_argument("--garden-file", dest="garden_file", type=Path, default=None, help=argparse.SUPPRESS)
     overnight_parser.add_argument("--cursor-file", dest="cursor_file", type=Path, default=None, help=argparse.SUPPRESS)

@@ -534,7 +534,8 @@ pure rotation/batching/budget/resume-cursor/outcome-classification logic
 with real files in a tmp dir, including `order_by_issue_count` (pure sort
 over an already-fetched count mapping), `random_order` (injectable
 `random.Random`), `resume_order`/`next_attempted` (the name-keyed
-cursor's cycle-completion and reset logic), that the cursor reader never
+cursor's cycle-completion and reset logic), the `--max-runs`/`--max-tokens`
+caps (`cap_stop_reason`, and `cap_batch` cutting a batch short), that the cursor reader never
 `stat`s the file before opening it (`Path.exists` patched to raise the
 `ENOSYS` from issue #155, with the read still succeeding), and
 `build_batch_summary`'s treatment of a lock-skipped `RepoOutcome` (listed

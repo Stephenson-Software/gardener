@@ -2952,6 +2952,48 @@ class TestCmdOvernight(unittest.TestCase):
 
     @patch("gardener.cli.notify.default_notifier")
     @patch("gardener.cli._dispatch_tend")
+    def test_max_runs_caps_the_night_and_the_cursor_resumes_after_it(self, mock_dispatch_tend, _notifier):
+        for repo in ("owner/a", "owner/b", "owner/c", "owner/d"):
+            garden.add(repo, path=self.garden_file)
+        mock_dispatch_tend.side_effect = self._fake_dispatch_tend({})
+        for concurrency in (1, 3):
+            with self.subTest(concurrency=concurrency):
+                self.calls.clear()
+                overnight.write_cursor(0, path=self.cursor_file)
+                args = self._args(hours=8.0, concurrency=concurrency)
+                args.max_runs = 2
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    self.assertEqual(cmd_overnight(args), 0)
+                self.assertEqual(self.calls, ["owner/a", "owner/b"])
+                self.assertEqual(overnight.read_cursor(path=self.cursor_file), 2)
+                if concurrency == 1:
+                    self.assertIn("overnight stopping — --max-runs 2 reached", stderr.getvalue())
+
+    @patch("gardener.cli.notify.default_notifier")
+    @patch("gardener.cli._dispatch_tend")
+    def test_max_tokens_stops_once_recorded_runs_reach_it(self, mock_dispatch_tend, _notifier):
+        for repo in ("owner/a", "owner/b", "owner/c"):
+            garden.add(repo, path=self.garden_file)
+
+        def fake(args):
+            self.calls.append(args.repo)
+            run = state.Run(repo=args.repo, mode="tend", outcome="tend", timestamp=state.now_iso(),
+                            input_tokens=600, cache_read_tokens=10**6)
+            state.record_run(run, db_path=args.state_db)
+            return TendResult(exit_code=0, ok=True, run=run)
+
+        mock_dispatch_tend.side_effect = fake
+        args = self._args(hours=8.0)
+        args.max_tokens = 1000
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            cmd_overnight(args)
+        self.assertEqual(self.calls, ["owner/a", "owner/b"])
+        self.assertIn("--max-tokens 1,000 reached (1,200 tokens recorded this run)", stderr.getvalue())
+
+    @patch("gardener.cli.notify.default_notifier")
+    @patch("gardener.cli._dispatch_tend")
     def test_progress_lines_are_parseable_by_the_dashboard(self, mock_dispatch_tend, mock_default_notifier):
         # The dashboard's BATCH_RE reads these exact lines out of the log,
         # so the two are a producer/consumer contract — asserting against

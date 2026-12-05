@@ -160,8 +160,8 @@ Each run records the token counts Claude Code's JSON result reports
 (`usage`: input, output, cache reads, cache writes), as four columns added
 to the `runs` table. A `command` harness may print the same `usage` object
 (see the contract above); without one the counts are recorded as unknown.
-Where a single number is needed (`gardener status`, the dashboard) it is
-**input + output + cache writes**. Cache
+Where a single number is needed (`gardener status`, the dashboard, budgets,
+`overnight --max-tokens`) it is **input + output + cache writes**. Cache
 reads are shown but not counted: they re-read context an earlier turn
 already paid to write, cost a tenth of an input token, and in a long run
 add up to millions, which would swamp every other number.

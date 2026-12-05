@@ -5,7 +5,7 @@ gardener align --repo <owner/repo> [--implement] [--file-issue] [--conventions-s
 gardener tend --repo <owner/repo> [--allow-merge]
 gardener allowlist list | add --repo <owner/repo> | remove --repo <owner/repo>
 gardener garden list | add --repo <owner/repo> | remove --repo <owner/repo>
-gardener overnight [--hours N] [--timeout SECONDS] [--concurrency N] [--strategy round-robin|issue-count|random|parpt] [--rescore-limit N] [--broken-first-limit N] [--no-self-update] [--no-preflight]
+gardener overnight [--hours N] [--timeout SECONDS] [--concurrency N] [--strategy round-robin|issue-count|random|parpt] [--rescore-limit N] [--broken-first-limit N] [--max-runs N] [--max-tokens N] [--no-self-update] [--no-preflight]
 gardener score [--repo <owner/repo>]... [--all] [--limit N] [--stale-days N] [--list [--json]] [--model M] [--timeout SECONDS]
 gardener doctor [-v | --verbose] [--offline]
 gardener status [--repo <owner/repo>] [--limit N]
@@ -456,6 +456,25 @@ one exists:
 
 See [HARNESSES.md](HARNESSES.md) for the command contract, the safety
 differences, and the Ollama and Orket recipes.
+
+## Spending limits
+
+Three ways to bound what gardener spends, all optional:
+
+- `overnight --max-runs N` stops starting new repos once `N` have been
+  dispatched this run.
+- `overnight --max-tokens N` stops starting new repos once the runs
+  recorded since this `overnight` started have used `N` tokens (input +
+  output + cache writes). A batch already started finishes, so with
+  `--concurrency` above 1 it can go over by one batch.
+- With provider routing, a provider's `budget` in `routing.json`
+  (`runs_per_day`, `tokens_per_week`, ...) takes it out of rotation while
+  it's used up; see [HARNESSES.md's "Budgets"](HARNESSES.md#budgets).
+
+Every run records its token usage when the harness reports it. `gardener
+status` shows a `tokens` column once any listed run has one, each
+`done in ...` line prints the counts, and the dashboard shows them under
+each cost.
 
 ## Provider routing
 

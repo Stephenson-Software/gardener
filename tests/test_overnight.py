@@ -574,3 +574,21 @@ class TestBuildBatchSummaryFitsDiscord(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRunCaps(unittest.TestCase):
+    """`overnight --max-runs`/`--max-tokens`: caps on starting another batch."""
+
+    def test_no_caps_never_stop(self):
+        self.assertIsNone(overnight.cap_stop_reason(10_000, 10**12))
+        self.assertEqual(overnight.cap_batch(["a", "b"], 10_000), ["a", "b"])
+
+    def test_max_runs(self):
+        self.assertIsNone(overnight.cap_stop_reason(2, 0, max_runs=3))
+        self.assertIn("--max-runs 3", overnight.cap_stop_reason(3, 0, max_runs=3))
+        self.assertEqual(overnight.cap_batch(["a", "b", "c"], 2, max_runs=3), ["a"])
+        self.assertEqual(overnight.cap_batch(["a"], 5, max_runs=3), [])
+
+    def test_max_tokens(self):
+        self.assertIsNone(overnight.cap_stop_reason(1, 999, max_tokens=1000))
+        self.assertIn("--max-tokens 1,000", overnight.cap_stop_reason(1, 1000, max_tokens=1000))
