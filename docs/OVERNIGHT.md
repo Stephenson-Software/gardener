@@ -502,6 +502,26 @@ far (`resets 12am (UTC)`, `resets 3:30pm`, `resets Nov 25, 5am
 (America/Denver)`, and the older `usage limit reached|<epoch>`); anything it
 can't read means "no known reset", so the night is skipped, not guessed at.
 
+## Spending caps
+
+Two optional caps stop `overnight` from starting another batch, checked
+before the time budget:
+
+- `--max-runs N`: `N` repos dispatched this run (a lock-skipped repo
+  doesn't count). A batch is cut short so it can't go past `N`.
+- `--max-tokens N`: the runs recorded since this `overnight` started have
+  used `N` tokens (input + output + cache writes; see
+  [HARNESSES.md's "Token accounting"](HARNESSES.md#token-accounting)). A
+  batch already started finishes, so this can be overshot by one batch.
+
+Either one ends the night like the time budget does: `gardener: overnight
+stopping — --max-runs 6 reached (6 dispatched)`, the resume cursor
+advanced past exactly the repos attempted, and the batch summary sent.
+With routing, a provider's `budget` in `routing.json` is the per-provider
+equivalent, and when every provider that could take a run is over budget
+the batch stops the way it does for an exhausted usage window, cursor
+withheld ([HARNESSES.md's "Budgets"](HARNESSES.md#budgets)).
+
 ## Dependency caches survive the target-repo refresh
 
 Each `tend`/`align` run refreshes its cached clone

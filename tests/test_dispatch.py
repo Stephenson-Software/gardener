@@ -694,7 +694,7 @@ import sys
 import tempfile
 import textwrap
 
-from gardener import dispatch
+from gardener import dev_loop, dispatch
 from gardener.dispatch import (
     Harness,
     HarnessConfig,
@@ -825,7 +825,7 @@ class TestRunAgentRouting(unittest.TestCase):
         )
         mock_run_claude.assert_called_once_with(
             Mode.TEND, "p", Path("/tmp"), add_dirs=None, model="m", timeout=7, mode_spec=spec,
-            claude_bin=dispatch.CLAUDE_BIN,
+            claude_bin=dispatch.CLAUDE_BIN, lean=True,
         )
 
     @patch("gardener.dispatch.run_claude")
@@ -1272,14 +1272,257 @@ class TestMergeDenyRule(unittest.TestCase):
         specs = dict(MODE_SPECS)
         specs[Mode.TEND] = tend_mode_spec(False)
         for mode, spec in specs.items():
-            with self.subTest(mode=mode):
-                argv = _build_invocation(mode, "p", [], mode_spec=spec)
-                if "Bash" in spec.tools:
-                    self.assertEqual(self._denied(argv), MERGE_ALLOWED_TOOL)
-                else:
-                    self.assertIsNone(self._denied(argv))
+            for lean in (False, True):
+                with self.subTest(mode=mode, lean=lean):
+                    argv = _build_invocation(mode, "p", [], mode_spec=spec, lean=lean, cwd=Path("/tmp"))
+                    if "Bash" in spec.tools:
+                        self.assertEqual(self._denied(argv), MERGE_ALLOWED_TOOL)
+                    else:
+                        self.assertIsNone(self._denied(argv))
 
     def test_merge_eligible_tend_is_not_denied(self):
         argv = _build_invocation(Mode.TEND, "p", [], mode_spec=tend_mode_spec(True))
         self.assertIsNone(self._denied(argv))
         self.assertIn(MERGE_ALLOWED_TOOL, argv[argv.index("--allowedTools") + 1])
+
+
+class TestLeanProfile(unittest.TestCase):
+    """The lean opening-request flags (module docstring, "Lean opening
+    request"). They must never change tool scoping."""
+
+    SCOPING = ("--tools", "--permission-mode", "--allowedTools", "--disallowedTools")
+
+    def _settings(self, argv):
+        return json.loads(argv[argv.index("--settings") + 1])
+
+    def _scoping(self, argv):
+        return {flag: argv[argv.index(flag) + 1] for flag in self.SCOPING if flag in argv}
+
+    def test_off_by_default_in_the_builder_is_the_old_argv(self):
+        argv = _build_invocation(Mode.REPORT, "p", [])
+        for flag in ("--setting-sources", "--disable-slash-commands", "--settings"):
+            self.assertNotIn(flag, argv)
+
+    def test_scoping_is_identical_with_and_without_lean(self):
+        specs = dict(MODE_SPECS)
+        specs[Mode.TEND] = tend_mode_spec(False)
+        for mode, spec in specs.items():
+            with self.subTest(mode=mode):
+                plain = _build_invocation(mode, "p", [Path("/a")], mode_spec=spec)
+                lean = _build_invocation(mode, "p", [Path("/a")], mode_spec=spec, lean=True, cwd=Path("/x/y"))
+                self.assertEqual(self._scoping(plain), self._scoping(lean))
+                self.assertEqual(lean[lean.index("-p") + 1], "p")
+                self.assertNotIn("bypassPermissions", lean)
+                self.assertIn("--strict-mcp-config", lean)
+
+    def test_every_mode_drops_user_settings(self):
+        specs = dict(MODE_SPECS)
+        specs[Mode.TEND] = tend_mode_spec(True)
+        for mode, spec in specs.items():
+            with self.subTest(mode=mode):
+                argv = _build_invocation(mode, "p", [], mode_spec=spec, lean=True, cwd=Path("/tmp"))
+                self.assertEqual(argv[argv.index("--setting-sources") + 1], "project,local")
+                self.assertFalse(self._settings(argv)["autoMemoryEnabled"])
+
+    def test_tend_argv_under_lean_has_no_user_setting_source(self):
+        """User allow rules and hooks reach a run only through the `user`
+        setting source; a lean tend must not load it, merge-eligible or not."""
+        for eligible in (False, True):
+            with self.subTest(eligible=eligible):
+                argv = _build_invocation(
+                    Mode.TEND, "p", [], mode_spec=tend_mode_spec(eligible), lean=True, cwd=Path("/tmp"),
+                )
+                self.assertEqual(argv.count("--setting-sources"), 1)
+                sources = argv[argv.index("--setting-sources") + 1].split(",")
+                self.assertNotIn("user", sources)
+
+    def test_slash_commands_disabled_except_where_skill_is_a_tool(self):
+        """--disable-slash-commands also removes the Skill tool, and with it
+        the built-in code-review skill tend may call."""
+        for mode in (Mode.REPORT, Mode.IMPLEMENT, Mode.FILE_ISSUE, Mode.CREATE_DEV_LOOP):
+            with self.subTest(mode=mode):
+                argv = _build_invocation(mode, "p", [], lean=True, cwd=Path("/tmp"))
+                self.assertIn("--disable-slash-commands", argv)
+        tend = _build_invocation(Mode.TEND, "p", [], mode_spec=tend_mode_spec(False), lean=True, cwd=Path("/tmp"))
+        self.assertNotIn("--disable-slash-commands", tend)
+        self.assertIn("Skill(code-review)", tend[tend.index("--allowedTools") + 1])
+
+    def test_mode_spec_has_no_user_commands_flag(self):
+        self.assertFalse(hasattr(tend_mode_spec(False), "user_commands"))
+
+    def test_prompt_on_stdin_leaves_it_out_of_argv(self):
+        argv = _build_invocation(Mode.TEND, "p", [], mode_spec=tend_mode_spec(False), lean=True,
+                                 cwd=Path("/tmp"), prompt_on_stdin=True)
+        self.assertEqual(argv[1:3], ["-p", "--output-format"])
+        self.assertNotIn("p", argv)
+
+    def test_memory_off_and_only_outside_claude_mds_excluded(self):
+        argv = _build_invocation(Mode.REPORT, "p", [], lean=True, cwd=Path("/home/op/.cache/repos/o__r"))
+        settings = self._settings(argv)
+        self.assertIs(settings["autoMemoryEnabled"], False)
+        self.assertEqual(settings["skillListingMaxDescChars"], 1)
+        excluded = settings["claudeMdExcludes"]
+        self.assertIn("/home/op/.cache/repos/CLAUDE.md", excluded)
+        self.assertIn("/home/op/.claude/CLAUDE.md", excluded)
+        self.assertIn("/CLAUDE.md", excluded)
+        self.assertIn(str(Path.home() / ".claude" / "CLAUDE.md"), excluded)
+        # The clone's own instructions still load.
+        self.assertFalse([p for p in excluded if p.startswith("/home/op/.cache/repos/o__r/")])
+
+    def test_settings_value_is_one_json_argument(self):
+        argv = _build_invocation(Mode.REPORT, "p", [], lean=True, cwd=Path("/a b/c"))
+        self.assertIn("/a b/CLAUDE.md", self._settings(argv)["claudeMdExcludes"])
+
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_run_claude_passes_lean_and_cwd_through(self, mock_run, _which):
+        mock_run.return_value = _fake_completed({"result": "ok", "is_error": False})
+        run_claude(Mode.REPORT, "p", Path("/x/clone"), lean=True)
+        argv = mock_run.call_args.args[0]
+        self.assertIn("--setting-sources", argv)
+        self.assertIn("/x/CLAUDE.md", self._settings(argv)["claudeMdExcludes"])
+
+
+class TestLeanCommandInlining(unittest.TestCase):
+    """Under lean, tend and create-dev-loop get their `/<command>` inlined
+    and sent on stdin (dev_loop.inline_command)."""
+
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        root = Path(self._tmp.name)
+        self.commands = root / "commands"
+        self.commands.mkdir()
+        self.clone = root / "clone"
+        self.clone.mkdir()
+        for name, value in (("COMMANDS_DIR", self.commands), ("SKILLS_DIR", root / "skills")):
+            patcher = patch.object(dev_loop, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        (self.commands / "foo-dev-loop.md").write_text(
+            "---\ndescription: foo-dev-loop\ndisable-model-invocation: true\n---\n# foo-dev-loop\n\nPhase 1.\n"
+        )
+        self.prompt = "PREAMBLE\n---\n\n/foo-dev-loop\n\nAdditional instructions.\n"
+
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_lean_tend_inlines_and_sends_on_stdin(self, mock_run, _which):
+        mock_run.return_value = _fake_completed({"result": "ok", "is_error": False})
+        run_claude(Mode.TEND, self.prompt, self.clone, mode_spec=tend_mode_spec(False), lean=True)
+        argv = mock_run.call_args.args[0]
+        sent = mock_run.call_args.kwargs["input"]
+        self.assertEqual(argv[1:3], ["-p", "--output-format"])
+        self.assertNotIn(self.prompt, argv)
+        self.assertIn("# foo-dev-loop\n\nPhase 1.", sent)
+        self.assertNotIn("disable-model-invocation", sent)
+        self.assertNotIn("\n/foo-dev-loop\n", sent)
+        self.assertTrue(sent.startswith("PREAMBLE\n"))
+        self.assertTrue(sent.endswith("Additional instructions.\n"))
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project,local")
+
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_lean_off_is_the_old_invocation(self, mock_run, _which):
+        mock_run.return_value = _fake_completed({"result": "ok", "is_error": False})
+        run_claude(Mode.TEND, self.prompt, self.clone, mode_spec=tend_mode_spec(False), lean=False)
+        argv = mock_run.call_args.args[0]
+        self.assertEqual(argv[1:3], ["-p", self.prompt])
+        self.assertIsNone(mock_run.call_args.kwargs["input"])
+        self.assertNotIn("--setting-sources", argv)
+
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_align_prompts_are_never_inlined(self, mock_run, _which):
+        mock_run.return_value = _fake_completed({"result": "ok", "is_error": False})
+        run_claude(Mode.REPORT, self.prompt, self.clone, lean=True)
+        argv = mock_run.call_args.args[0]
+        self.assertEqual(argv[1:3], ["-p", self.prompt])
+        self.assertIsNone(mock_run.call_args.kwargs["input"])
+
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_missing_command_is_a_clear_dispatch_error(self, mock_run, _which):
+        prompt = self.prompt.replace("/foo-dev-loop", "/bar-dev-loop")
+        with self.assertRaises(DispatchError) as cm:
+            run_claude(Mode.TEND, prompt, self.clone, mode_spec=tend_mode_spec(False), lean=True)
+        message = str(cm.exception)
+        self.assertIn("/bar-dev-loop not found", message)
+        self.assertIn(str(self.commands / "bar-dev-loop.md"), message)
+        self.assertIn(f"{dispatch.LEAN_ENV}=0", message)
+        mock_run.assert_not_called()
+
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_create_dev_loop_is_inlined_too(self, mock_run, _which):
+        mock_run.return_value = _fake_completed({"result": "ok", "is_error": False})
+        (self.commands / "create-dev-loop.md").write_text("# create-dev-loop\n\nStep 1.\n")
+        run_claude(Mode.CREATE_DEV_LOOP, "PRE\n\n/create-dev-loop\n\nMore.\n", self.clone, lean=True)
+        self.assertIn("# create-dev-loop\n\nStep 1.", mock_run.call_args.kwargs["input"])
+        self.assertIn("--disable-slash-commands", mock_run.call_args.args[0])
+
+
+class TestUsageTokens(unittest.TestCase):
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_usage_is_recorded_from_the_json_result(self, mock_run, _which):
+        mock_run.return_value = _fake_completed({
+            "result": "ok", "is_error": False,
+            "usage": {"input_tokens": 12, "output_tokens": 340, "cache_read_input_tokens": 90000,
+                      "cache_creation_input_tokens": 7000},
+        })
+        r = run_claude(Mode.REPORT, "p", Path("/tmp"))
+        self.assertEqual((r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens),
+                         (12, 340, 90000, 7000))
+
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_missing_or_malformed_usage_is_none_not_an_error(self, mock_run, _which):
+        for usage in (None, "lots", {"input_tokens": "12", "output_tokens": -1, "cache_read_input_tokens": True}):
+            with self.subTest(usage=usage):
+                body = {"result": "ok", "is_error": False}
+                if usage is not None:
+                    body["usage"] = usage
+                mock_run.return_value = _fake_completed(body)
+                r = run_claude(Mode.REPORT, "p", Path("/tmp"))
+                self.assertTrue(r.ok)
+                self.assertEqual((r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens),
+                                 (None, None, None, None))
+
+    @patch("gardener.dispatch.shutil.which", return_value="/usr/bin/claude")
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_no_json_means_no_usage(self, mock_run, _which):
+        mock_run.return_value = subprocess.CompletedProcess(["claude"], 1, "not json", "boom")
+        self.assertIsNone(run_claude(Mode.REPORT, "p", Path("/tmp")).input_tokens)
+
+
+class TestLeanSetting(unittest.TestCase):
+    def test_lean_defaults_on(self):
+        self.assertTrue(load_harness_config(env={}, config_path=_NO_SETTINGS_FILE).lean)
+        self.assertTrue(HarnessConfig().lean)
+
+    def test_lean_can_be_turned_off(self):
+        for raw in ("0", "false", "off", "no"):
+            with self.subTest(raw=raw):
+                config = load_harness_config(env={dispatch.LEAN_ENV: raw}, config_path=_NO_SETTINGS_FILE)
+                self.assertFalse(config.lean)
+
+    def test_unknown_value_is_an_error(self):
+        with self.assertRaises(DispatchError):
+            load_harness_config(env={dispatch.LEAN_ENV: "sometimes"}, config_path=_NO_SETTINGS_FILE)
+
+    @patch("gardener.dispatch.run_claude")
+    def test_run_agent_passes_the_setting(self, mock_run_claude):
+        run_agent(Mode.REPORT, "p", Path("/tmp"), harness_config=HarnessConfig(lean=False))
+        self.assertIs(mock_run_claude.call_args.kwargs["lean"], False)
+
+
+class TestCommandHarnessUsage(unittest.TestCase):
+    def test_optional_usage_is_read_from_the_contract_json(self):
+        body = json.dumps({"result": "ok", "usage": {"input_tokens": 5, "output_tokens": 6}})
+        done = subprocess.CompletedProcess(["agent"], 0, body, "")
+        config = HarnessConfig(Harness.COMMAND, (sys.executable,))
+        r = dispatch.run_command_harness(
+            Mode.REPORT, "p", Path("/tmp"), config, run_fn=lambda *a, **k: done,
+        )
+        self.assertEqual((r.input_tokens, r.output_tokens, r.cache_read_tokens), (5, 6, None))

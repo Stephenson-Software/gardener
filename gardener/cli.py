@@ -36,7 +36,9 @@ from gardener import (
     conventions, dashboard, dev_loop, doctor, garden, heartbeat, hub, merge_allowlist, notify,
     broken, overnight, parpt, quota, reach, repo_lock, run_log, selfupdate, sessions, state, transcript, usage,
 )
-from gardener.routing import AssumeHealthy, DispatchReadiness, RoutingService, default_routing_path
+from gardener.routing import (
+    BUDGET_EXHAUSTED, AssumeHealthy, DispatchReadiness, RoutingService, default_routing_path,
+)
 from gardener.dispatch import (
     AUTH_RETRY_BACKOFF_SECONDS,
     ALIGN_TIMEOUT_ENV,
@@ -944,6 +946,39 @@ def _provenance(result) -> dict:
     }
 
 
+def _token_fields(result) -> dict:
+    """The run-record token counts from `result` (`DispatchResult`'s
+    `input_tokens` & co.), None for any the harness didn't report. Read
+    defensively like `_provenance`, for the same stand-in results."""
+    out = {}
+    for name in state.TOKEN_COLUMNS:
+        value = getattr(result, name, None)
+        out[name] = value if isinstance(value, int) and not isinstance(value, bool) else None
+    return out
+
+
+def format_tokens(n: Optional[int]) -> str:
+    """`1234567` -> `1.23M`, `5400` -> `5.4k`, None -> `?`."""
+    if n is None:
+        return "?"
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.2f}M"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}k"
+    return str(n)
+
+
+def _usage_summary(result) -> str:
+    """`, tokens=12.3k in/1.2k out (cache 400.0k read, 8.0k written)` for the
+    `done in` line, or "" when the harness reported no usage."""
+    t = _token_fields(result)
+    if all(v is None for v in t.values()):
+        return ""
+    return (f", tokens={format_tokens(t['input_tokens'])} in/{format_tokens(t['output_tokens'])} out "
+            f"(cache {format_tokens(t['cache_read_tokens'])} read, "
+            f"{format_tokens(t['cache_write_tokens'])} written)")
+
+
 def _provenance_line(run: state.Run) -> str:
     """`provider: x (escalated from y:tempfail)`, or "" for an unrouted run."""
     if not run.provider:
@@ -1128,6 +1163,7 @@ def cmd_align(args: argparse.Namespace) -> int:
         cost_usd=result.cost_usd,
         claude_session_id=result.session_id,
         **_provenance(result),
+        **_token_fields(result),
     )
     _record_and_notify(completed_run, args.state_db)
 
@@ -1135,7 +1171,8 @@ def cmd_align(args: argparse.Namespace) -> int:
     print("", file=sys.stderr)
     print(
         f"gardener: done in {result.duration_ms}ms, "
-        f"cost=${result.cost_usd if result.cost_usd is not None else '?'}, "
+        f"cost=${result.cost_usd if result.cost_usd is not None else '?'}"
+        f"{_usage_summary(result)}, "
         f"denials={len(result.permission_denials)}, ok={result.ok}",
         file=sys.stderr,
     )
@@ -1302,6 +1339,7 @@ def _run_tend_dispatch(args: argparse.Namespace) -> TendResult:
                     cost_usd=create_result.cost_usd,
                     claude_session_id=create_result.session_id,
                     **_provenance(create_result),
+                    **_token_fields(create_result),
                 )
                 _safe_record_run(create_run, args.state_db)
                 if not create_result.ok or not dev_loop.has_dev_loop_skill(slug):
@@ -1397,6 +1435,7 @@ def _run_tend_dispatch(args: argparse.Namespace) -> TendResult:
         cost_usd=result.cost_usd,
         claude_session_id=result.session_id,
         **_provenance(result),
+        **_token_fields(result),
     )
     _record_and_notify(
         completed_run,
@@ -1415,7 +1454,8 @@ def _run_tend_dispatch(args: argparse.Namespace) -> TendResult:
     print("", file=sys.stderr)
     print(
         f"gardener: done in {result.duration_ms}ms, "
-        f"cost=${result.cost_usd if result.cost_usd is not None else '?'}, "
+        f"cost=${result.cost_usd if result.cost_usd is not None else '?'}"
+        f"{_usage_summary(result)}, "
         f"denials={len(result.permission_denials)}, ok={result.ok}",
         file=sys.stderr,
     )
@@ -1593,6 +1633,12 @@ def _reason_for_text(text: str) -> tuple:
             "Check this device's connectivity and https://githubstatus.com, then re-run "
             "`gardener overnight`.",
         )
+    if BUDGET_EXHAUSTED in text:
+        return (
+            "every routing provider that could take the run is out of budget",
+            "Wait for the budget window named above to roll over, or raise that provider's "
+            "`budget` in routing.json, then re-run `gardener overnight`.",
+        )
     if looks_like_auth_failure(text, ""):
         return (
             f"the dispatched run could not authenticate "
@@ -1737,6 +1783,18 @@ def _overnight_preflight(
         notify.Level.ERROR,
     )
     return False, waited or 0.0
+
+
+def _tokens_recorded_since(since: datetime, db_path: Optional[Path] = None) -> int:
+    """Counted tokens (`state.COUNTED_TOKENS_SQL`) of every run recorded at
+    or after `since`, for `overnight --max-tokens`. A run with no usage
+    reported counts 0. Never raises: an unreadable store reads as 0 rather
+    than ending the night — the time budget still bounds it."""
+    try:
+        return sum(r.counted_tokens or 0 for r in state.runs_since(since, db_path=db_path))
+    except (OSError, sqlite3.Error) as e:
+        print(f"gardener: overnight: could not read token usage (non-fatal): {e}", file=sys.stderr)
+        return 0
 
 
 def cmd_overnight(args: argparse.Namespace) -> int:
@@ -2039,8 +2097,23 @@ def cmd_overnight(args: argparse.Namespace) -> int:
         batches = overnight.batch_repos(order, concurrency)
     pending_batches = list(batches)
     waited_for_reset = False
+    max_runs = getattr(args, "max_runs", None)
+    max_tokens = getattr(args, "max_tokens", None)
+    # Whole seconds, like the `state.now_iso()` timestamps it is compared
+    # with: a run recorded in this same second must count.
+    run_started_at = datetime.now(timezone.utc).replace(microsecond=0)
     while pending_batches:
         repo_batch = pending_batches.pop(0)
+        # `--max-runs`/`--max-tokens`: caps on starting another batch, checked
+        # before the time budget (overnight.cap_stop_reason). Neither set is
+        # no check at all.
+        dispatched = sum(1 for outcome in outcomes if not outcome.locked)
+        tokens_used = _tokens_recorded_since(run_started_at, args.state_db) if max_tokens is not None else 0
+        cap_reason = overnight.cap_stop_reason(dispatched, tokens_used, max_runs, max_tokens)
+        if cap_reason:
+            print(f"gardener: overnight stopping — {cap_reason}", file=sys.stderr)
+            break
+        repo_batch = overnight.cap_batch(repo_batch, dispatched, max_runs)
         elapsed = time.monotonic() - start_time
         # Checked once per batch, not once per repo: a batch's own
         # wall-clock time is bounded by one repo's tend timeout
@@ -2322,8 +2395,11 @@ def cmd_status(args: argparse.Namespace) -> int:
     # exactly what it always was.
     routed = any(r.provider for r in runs)
     provider_col = f"{'provider':<14} " if routed else ""
+    # Likewise only when some listed run reported token usage.
+    counted = any(r.counted_tokens is not None for r in runs)
+    tokens_col = f"{'tokens':>8} " if counted else ""
     header = (f"{'timestamp':<20} {device_col}{'repo':<32} {'mode':<11} {'outcome':<10} "
-              f"{provider_col}summary")
+              f"{provider_col}{tokens_col}summary")
     print(header)
     print("-" * len(header))
     for r in runs:
@@ -2335,7 +2411,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         if routed:
             name = (r.provider or "—") + ("*" if r.escalated_from else "")
             provider = f"{name:<14} "
-        print(f"{r.timestamp:<20} {device}{r.repo:<32} {r.mode:<11} {r.outcome:<10} {provider}{summary}")
+        tokens = f"{format_tokens(r.counted_tokens) if r.counted_tokens is not None else '—':>8} " if counted else ""
+        print(f"{r.timestamp:<20} {device}{r.repo:<32} {r.mode:<11} {r.outcome:<10} {provider}{tokens}{summary}")
     if routed and any(r.escalated_from for r in runs):
         print("* escalated to this provider after an earlier one failed")
     return 0
@@ -2899,6 +2976,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip the one tiny Claude call made before the run to learn whether the "
              "subscription can be used right now (on by default — see docs/OVERNIGHT.md's "
              "'Usage limits' section)",
+    )
+    overnight_parser.add_argument(
+        "--max-runs", dest="max_runs", type=positive_count, default=None,
+        help="Stop starting new repos once this many have been dispatched this run "
+             "(default: no cap; the time budget still applies)",
+    )
+    overnight_parser.add_argument(
+        "--max-tokens", dest="max_tokens", type=positive_count, default=None,
+        help="Stop starting new repos once runs recorded this run have used this many tokens "
+             "(input + output + cache writes; default: no cap). A batch already started "
+             "finishes, so this can be overshot by one batch",
     )
     overnight_parser.add_argument("--garden-file", dest="garden_file", type=Path, default=None, help=argparse.SUPPRESS)
     overnight_parser.add_argument("--cursor-file", dest="cursor_file", type=Path, default=None, help=argparse.SUPPRESS)

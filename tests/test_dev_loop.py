@@ -36,7 +36,8 @@ class TestSlugify(unittest.TestCase):
 
 class TestHasDevLoopSkill(unittest.TestCase):
     def test_missing_command_path_is_false(self):
-        with patch.object(dev_loop, "COMMANDS_DIR", Path("/nonexistent/path/for/testing")):
+        with patch.object(dev_loop, "COMMANDS_DIR", Path("/nonexistent/path/for/testing")), \
+                patch.object(dev_loop, "SKILLS_DIR", Path("/nonexistent/path/for/testing")):
             self.assertFalse(dev_loop.has_dev_loop_skill("some-dev-loop"))
 
     def test_existing_file_is_true(self):
@@ -56,6 +57,141 @@ class TestHasDevLoopSkill(unittest.TestCase):
             (commands_dir / "foo-dev-loop.md").symlink_to(Path(td) / "does-not-exist.md")
             with patch.object(dev_loop, "COMMANDS_DIR", commands_dir):
                 self.assertFalse(dev_loop.has_dev_loop_skill("foo-dev-loop"))
+
+
+class TestHasDevLoopSkillAsSkill(unittest.TestCase):
+    def test_user_skill_counts(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            skills = Path(td) / "skills"
+            (skills / "foo-dev-loop").mkdir(parents=True)
+            (skills / "foo-dev-loop" / "SKILL.md").write_text("# foo\n")
+            with patch.object(dev_loop, "COMMANDS_DIR", Path(td) / "none"), \
+                    patch.object(dev_loop, "SKILLS_DIR", skills):
+                self.assertTrue(dev_loop.has_dev_loop_skill("foo-dev-loop"))
+
+
+class _CommandDirs(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.commands = self.root / "commands"
+        self.skills = self.root / "skills"
+        self.clone = self.root / "clone"
+        for d in (self.commands, self.skills, self.clone):
+            d.mkdir()
+        for name, value in (("COMMANDS_DIR", self.commands), ("SKILLS_DIR", self.skills)):
+            patcher = patch.object(dev_loop, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def write(self, path: Path, text: str) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+
+class TestFindCommand(_CommandDirs):
+    def test_precedence_user_skill_then_user_command_then_project(self):
+        project_cmd = self.write(self.clone / ".claude" / "commands" / "x.md", "project command")
+        self.assertEqual(dev_loop.find_command("x", self.clone), project_cmd)
+        project_skill = self.write(self.clone / ".claude" / "skills" / "x" / "SKILL.md", "project skill")
+        self.assertEqual(dev_loop.find_command("x", self.clone), project_skill)
+        user_cmd = self.write(self.commands / "x.md", "user command")
+        self.assertEqual(dev_loop.find_command("x", self.clone), user_cmd)
+        user_skill = self.write(self.skills / "x" / "SKILL.md", "user skill")
+        self.assertEqual(dev_loop.find_command("x", self.clone), user_skill)
+
+    def test_project_dirs_only_with_cwd(self):
+        self.write(self.clone / ".claude" / "commands" / "x.md", "project command")
+        self.assertIsNone(dev_loop.find_command("x"))
+
+    def test_broken_symlink_is_not_found(self):
+        (self.commands / "x.md").symlink_to(self.root / "missing.md")
+        self.assertIsNone(dev_loop.find_command("x"))
+
+
+class TestRenderCommand(unittest.TestCase):
+    def test_strips_frontmatter_of_an_overlay_file(self):
+        text = ("---\ndescription: foo-dev-loop\ndisable-model-invocation: true\n---\n"
+                "# foo-dev-loop\n\nBody --- with a rule\n\n---\n\nMore.\n")
+        self.assertEqual(dev_loop.render_command(text), "# foo-dev-loop\n\nBody --- with a rule\n\n---\n\nMore.")
+
+    def test_crlf_and_bom_frontmatter(self):
+        text = "\ufeff---\r\nname: x\r\n---\r\n\r\n# x\r\n"
+        self.assertEqual(dev_loop.render_command(text), "# x")
+
+    def test_no_frontmatter_is_unchanged(self):
+        self.assertEqual(dev_loop.render_command("# x\n\n---\nnot frontmatter\n"), "# x\n\n---\nnot frontmatter")
+
+    def test_unclosed_frontmatter_is_left_alone(self):
+        self.assertEqual(dev_loop.render_command("---\nname: x\n# body\n"), "---\nname: x\n# body")
+
+    def test_arguments_substituted(self):
+        text = "Run on $ARGUMENTS.\nFirst: $ARGUMENTS[0], second: $ARGUMENTS[1], third: $ARGUMENTS[2].\n"
+        self.assertEqual(
+            dev_loop.render_command(text, 'one "two words"'),
+            'Run on one "two words".\nFirst: one, second: two words, third: .',
+        )
+
+    def test_no_arguments_empties_the_placeholder(self):
+        self.assertEqual(dev_loop.render_command("Args: [$ARGUMENTS]\n"), "Args: []")
+
+    def test_arguments_appended_when_unused(self):
+        self.assertEqual(dev_loop.render_command("# x\n", "fast"), "# x\n\nARGUMENTS: fast")
+
+    def test_skill_dir_substituted_only_for_skills(self):
+        text = "See ${CLAUDE_SKILL_DIR}/ref.md\n"
+        self.assertEqual(dev_loop.render_command(text, skill_dir=Path("/s/x")), "See /s/x/ref.md")
+        self.assertEqual(dev_loop.render_command(text), "See ${CLAUDE_SKILL_DIR}/ref.md")
+
+    def test_shell_injection_is_left_as_text(self):
+        text = "Status: !`git status`\n"
+        self.assertEqual(dev_loop.render_command(text), "Status: !`git status`")
+
+
+class TestInlineCommand(_CommandDirs):
+    def test_replaces_the_command_line_only(self):
+        self.write(self.commands / "foo-dev-loop.md",
+                   "---\ndescription: d\ndisable-model-invocation: true\n---\n# foo\nUse $ARGUMENTS.\n")
+        prompt = "PREAMBLE mentions /foo-dev-loop inline\n---\n\n/foo-dev-loop\n\nAfter.\n"
+        out = dev_loop.inline_command(prompt, self.clone)
+        before, _, after = out.partition("=== /foo-dev-loop:")
+        self.assertEqual(before, "PREAMBLE mentions /foo-dev-loop inline\n---\n\n")
+        self.assertIn("# foo\nUse .", after)
+        self.assertNotIn("disable-model-invocation", out)
+        self.assertTrue(out.endswith("=== end of /foo-dev-loop ===\n\nAfter.\n"))
+
+    def test_arguments_on_the_command_line(self):
+        self.write(self.commands / "x.md", "Target: $ARGUMENTS\n")
+        self.assertIn("Target: owner/repo", dev_loop.inline_command("/x owner/repo\n", self.clone))
+
+    def test_path_lines_are_not_commands(self):
+        with self.assertRaises(dev_loop.CommandNotFoundError) as cm:
+            dev_loop.inline_command("see /usr/bin/env\n/usr/local/bin\n", self.clone)
+        self.assertIn("names no /<command>", str(cm.exception))
+
+    def test_missing_command_names_every_location(self):
+        with self.assertRaises(dev_loop.CommandNotFoundError) as cm:
+            dev_loop.inline_command("/nope\n", self.clone)
+        message = str(cm.exception)
+        for path in dev_loop.command_candidates("nope", self.clone):
+            self.assertIn(str(path), message)
+
+    def test_skill_inlined_with_its_dir(self):
+        self.write(self.skills / "x" / "SKILL.md", "---\nname: x\n---\nRead ${CLAUDE_SKILL_DIR}/a.md\n")
+        self.assertIn(f"Read {self.skills / 'x'}/a.md", dev_loop.inline_command("/x\n", self.clone))
+
+    def test_real_prompt_builders_produce_an_inlinable_line(self):
+        self.write(self.commands / "foo-dev-loop.md", "# foo body\n")
+        self.write(self.commands / "create-dev-loop.md", "# create body\n")
+        tend = dev_loop.build_tend_prompt("o/foo", "foo-dev-loop", self.clone, "main", False)
+        create = dev_loop.build_create_dev_loop_prompt("o/foo", "foo-dev-loop", self.clone)
+        self.assertIn("# foo body", dev_loop.inline_command(tend, self.clone))
+        self.assertIn("# create body", dev_loop.inline_command(create, self.clone))
+        self.assertTrue(dev_loop.inline_command(tend, self.clone).startswith(dev_loop.HEADLESS_SAFETY_PREAMBLE))
 
 
 class TestStep6Unreachable(unittest.TestCase):

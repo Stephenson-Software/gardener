@@ -10,6 +10,7 @@ import json
 import tempfile
 import unittest
 from contextlib import contextmanager, redirect_stdout
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from gardener import routing
@@ -105,6 +106,18 @@ class FakeRunner:
         return self.outcomes[len(self.configs) - 1]
 
 
+class FakeLedger:
+    """Usage per provider name, the same whatever the window."""
+
+    def __init__(self, usage=None):
+        self.usage_by_name = usage or {}
+        self.asked = []
+
+    def usage(self, provider, since):
+        self.asked.append((provider, since))
+        return self.usage_by_name.get(provider, routing.Usage())
+
+
 class RecordingObserver:
     def __init__(self):
         self.events = []
@@ -154,6 +167,12 @@ class ConfigTests(unittest.TestCase):
             {"providers": {"a": dict(ENDPOINT, small_model="")}},
             {"providers": {"a": dict(ENDPOINT, command=["x"])}},                                # not its key
             {"providers": {"a": dict(ENDPOINT, api_key="sk-ant-api03-pasted")}},                # a secret
+            {"providers": {"a": {"budget": 5}}},
+            {"providers": {"a": {"budget": {"runs_per_month": 5}}}},
+            {"providers": {"a": {"budget": {"dollars_per_day": 5}}}},
+            {"providers": {"a": {"budget": {"runs_per_day": 0}}}},
+            {"providers": {"a": {"budget": {"tokens_per_day": 1.5}}}},
+            {"providers": {"a": {"budget": {"runs_per_day": True}}}},
         ]
         for raw in bad:
             with self.subTest(raw=raw):
@@ -368,6 +387,7 @@ class AdapterContractTests(unittest.TestCase):
             (routing.DispatchRunner(), ports.AgentRunner),
             (routing.StderrObserver(), ports.RoutingObserver),
             (routing.NullObserver(), ports.RoutingObserver),
+            (routing.StateUsageLedger(Path("/nonexistent/db")), ports.UsageLedger),
         ]
         for adapter, port in pairs:
             with self.subTest(adapter=type(adapter).__name__):
@@ -529,6 +549,91 @@ class CliTests(unittest.TestCase):
                                      "--no-health"])
         self.assertEqual(code, 0)
         self.assertIn("1. orket", buf.getvalue())
+
+
+# ----------------------------------------------------------------- budgets
+BUDGETED = {
+    "providers": {
+        "cheap": {"modes": ALL, "budget": {"runs_per_day": 3, "tokens_per_week": 1_000_000}},
+        "backup": {"modes": ALL},
+    },
+    "rules": [{"modes": ["*"], "tiers": ["*"], "providers": ["cheap", "backup"]}],
+}
+NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+
+
+class BudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.c = parse(BUDGETED)
+
+    def route(self, ledger, config=None):
+        return routing.route(config or self.c, Mode.TEND, "o/r", profile(1_000), health=FakeHealth(),
+                             ledger=ledger, now=NOW)
+
+    def test_budget_parses_into_limits(self):
+        b = self.c.providers["cheap"].budget
+        self.assertEqual([(x.key, x.limit, x.seconds) for x in b],
+                         [("runs_per_day", 3, 86_400), ("tokens_per_week", 1_000_000, 604_800)])
+        self.assertEqual(self.c.providers["backup"].budget, ())
+
+    def test_budget_keys_are_not_mistaken_for_credentials(self):
+        parse({"providers": {"a": {"budget": {f"{m}_per_{w}": 1 for m in ("runs", "tokens")
+                                              for w in ("hour", "day", "week")}}}})
+
+    def test_within_budget_is_a_candidate(self):
+        d = self.route(FakeLedger({"cheap": routing.Usage(runs=2, tokens=999_999)}))
+        self.assertEqual([p.name for p in d.candidates], ["cheap", "backup"])
+
+    def test_exhausted_runs_skips_with_a_reason_and_escalation_continues(self):
+        d = self.route(FakeLedger({"cheap": routing.Usage(runs=3)}))
+        self.assertEqual([p.name for p in d.candidates], ["backup"])
+        (name, why), = d.skipped
+        self.assertEqual(name, "cheap")
+        self.assertTrue(why.startswith(routing.BUDGET_EXHAUSTED), why)
+        self.assertIn("runs_per_day = 3", why)
+
+    def test_exhausted_tokens_skips(self):
+        d = self.route(FakeLedger({"cheap": routing.Usage(runs=0, tokens=1_000_000)}))
+        self.assertIn("tokens_per_week", d.skipped[0][1])
+
+    def test_each_window_is_asked_once_with_its_own_start(self):
+        ledger = FakeLedger()
+        self.route(ledger)
+        self.assertEqual(sorted(since for _, since in ledger.asked),
+                         [NOW - timedelta(days=7), NOW - timedelta(days=1)])
+
+    def test_unbudgeted_provider_never_asks_the_ledger(self):
+        ledger = FakeLedger()
+        routing.route(parse(), Mode.REPORT, "o/r", profile(1_000), health=FakeHealth(), ledger=ledger)
+        self.assertEqual(ledger.asked, [])
+
+    def test_no_ledger_is_planning_and_counts_as_within_budget(self):
+        d = routing.route(self.c, Mode.TEND, "o/r", profile(1_000), health=FakeHealth())
+        self.assertEqual([p.name for p in d.candidates], ["cheap", "backup"])
+
+    def test_budget_is_checked_before_readiness_and_health(self):
+        health = FakeHealth()
+        cfg = parse({"providers": {"cheap": {"modes": ALL, "health_url": "http://x.test/h",
+                                             "budget": {"runs_per_hour": 1}}},
+                     "rules": [{"providers": ["cheap"]}]})
+        d = routing.route(cfg, Mode.TEND, "o/r", profile(1_000), health=health,
+                          readiness=FakeReadiness(), ledger=FakeLedger({"cheap": routing.Usage(runs=1)}), now=NOW)
+        self.assertEqual(d.candidates, [])
+        self.assertEqual(health.asked, [])
+
+    def test_every_provider_exhausted_is_no_candidate_never_a_default(self):
+        cfg = parse({"providers": {"only": {"modes": ALL, "budget": {"runs_per_day": 1}}},
+                     "rules": [{"providers": ["only"]}]})
+        d = self.route(FakeLedger({"only": routing.Usage(runs=1)}), config=cfg)
+        self.assertEqual(d.candidates, [])
+        self.assertIn("budget exhausted", d.explain())
+
+    def test_service_passes_its_ledger(self):
+        svc = RoutingService(self.c, profiler=FakeProfiler(1_000), health=FakeHealth(), limiter=FakeLimiter(),
+                             observer=RecordingObserver(), ledger=FakeLedger({"cheap": routing.Usage(runs=9)}))
+        decision, res = svc.dispatch(Mode.TEND, "o/r", Path("."), FakeRunner([result()]), HarnessConfig())
+        self.assertEqual(res.provider, "backup")
+        self.assertEqual(decision.skipped[0][0], "cheap")
 
 
 if __name__ == "__main__":

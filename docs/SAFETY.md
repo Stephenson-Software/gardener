@@ -36,11 +36,24 @@ are merged into what `--allowedTools` pre-approves. Confirmed against a
 localhost stand-in for the API that answered with one `Bash` call: with a
 user-level allow rule for that command and `--allowedTools "Bash(git *)"`,
 the command ran with no denial; without the rule, or with
-`--setting-sources project,local`, it was denied. So every mode whose spec
-has `Bash` but not `Bash(gh pr merge *)` also gets
-`--disallowedTools "Bash(gh pr merge *)"`. A deny rule beats any allow
-rule (confirmed the same way), so a user who allows merges for their own
-interactive work can't hand that to a dispatched run.
+`--setting-sources project,local`, it was denied. Two things follow:
+
+- Every mode whose spec has `Bash` but not `Bash(gh pr merge *)` also gets
+  `--disallowedTools "Bash(gh pr merge *)"`. A deny rule beats any allow
+  rule (confirmed the same way), so a user who allows merges for their own
+  interactive work can't hand that to a dispatched run.
+- The lean profile (`GARDENER_CLAUDE_LEAN`, on by default) loads only
+  project and local settings for every mode, `tend` and `create-dev-loop`
+  included, so no user-level allow rule (or user hook) reaches any lean
+  run. Those two modes used to need user settings for their dev-loop
+  command; gardener now reads the command file itself and puts its text
+  in the prompt. An inlined command's frontmatter is dropped, so its
+  `allowed-tools` grants nothing: gardener's `--allowedTools` is the
+  whole grant. The `gh pr merge` deny rule above stays as defence in
+  depth, and is what still protects a run with `GARDENER_CLAUDE_LEAN=0`,
+  which loads user settings again for every mode. The target clone's own
+  `.claude/settings.json` still loads, as it always has. See
+  [HARNESSES.md's "Lean dispatch"](HARNESSES.md#lean-dispatch).
 
 Everything above is how gardener scopes **Claude Code**, the default
 agent harness. On the `command` harness gardener hands the same spec to a

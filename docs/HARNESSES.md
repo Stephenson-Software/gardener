@@ -30,6 +30,7 @@ the same way.
 | `GARDENER_ALIGN_TIMEOUT` | Seconds an `align` run may take, any mode (default 1800). `--timeout` wins |
 | `GARDENER_TEND_TIMEOUT` | Seconds a `tend` run may take (default 2700). `--timeout` on `tend` or `overnight` wins. `overnight` also uses it as its per-repo budget headroom |
 | `GARDENER_CREATE_DEV_LOOP_TIMEOUT` | Seconds the create-dev-loop step before a first `tend` may take (default 900) |
+| `GARDENER_CLAUDE_LEAN` | `claude-code` only. On (default) starts each run with a smaller opening request ([Lean dispatch](#lean-dispatch)); `0`/`false`/`off` builds the argv exactly as before it existed. Any other value is an error |
 
 The model and timeout settings apply to Claude Code too. A slower local
 model usually needs longer timeouts than the defaults, which were sized
@@ -45,6 +46,125 @@ gardener align --repo owner/repo
 `gardener doctor` checks for the configured command (or
 `GARDENER_CLAUDE_BIN`) instead of `claude`, and reports a misconfigured
 harness as an error.
+
+## Lean dispatch
+
+Every turn of a run resends its opening context, so whatever Claude Code
+loads before gardener's prompt is paid for again on each turn. By default
+(`GARDENER_CLAUDE_LEAN`), a `claude-code` run starts without what a
+gardener run never uses. Tool scoping is untouched: `--tools`,
+`--permission-mode` and `--allowedTools` are built exactly as without it.
+
+| Flag | Modes | What it drops |
+|---|---|---|
+| `--setting-sources project,local` | all | The operator's user settings: their CLAUDE.md, user-level hooks and permission rules, skills and commands. The clone's own CLAUDE.md and `.claude/settings.json` still load. Login is not a setting source and keeps working |
+| `--disable-slash-commands` | all but tend | Any skill or command expansion. It also removes the `Skill` tool, built-in skills included, so `tend` (whose one pre-approved skill is the built-in `code-review`) doesn't get it; with user settings dropped its listing holds only Claude Code's built-in skills and the clone's own |
+| `--settings` `autoMemoryEnabled: false` | all | The auto-memory instructions |
+| `--settings` `skillListingMaxDescChars: 1` | all | Skill descriptions in the listing (names stay; `tend` may only call `code-review`, which its prompt names) |
+| `--settings` `claudeMdExcludes` | all | Every CLAUDE.md above the clone and the user one. Claude Code walks up from the working directory, so a clone under `$HOME` would otherwise load `~/.claude/CLAUDE.md` as the project's |
+
+Everything else in user settings stops applying too, such as a default
+`model`, an `env` block, user hooks (a `PreToolUse` guard, a `Stop`
+hook) and `apiKeyHelper`: use `GARDENER_HARNESS_MODEL`, or a
+`GARDENER_CLAUDE_BIN` wrapper that sets what you need, or the clone's own
+`.claude/settings.json`, or turn lean off. MCP servers were never loaded
+(`--strict-mcp-config` is passed for every mode). Separately from lean,
+every mode with `Bash` that isn't merge-eligible gets a `--disallowedTools`
+deny rule for the merge command, because a user-level allow rule would
+otherwise pre-approve it ([SAFETY.md](SAFETY.md#merge-allow-list-mechanics));
+with lean on no user rule is loaded, so it is defence in depth.
+`--bare` is not used: it never reads OAuth credentials, so a subscription
+login would stop working.
+
+### Dev-loop commands (`tend`, `create-dev-loop`)
+
+These two prompts name a command on a line of their own: `/<slug>-dev-loop`
+for `tend`, `/create-dev-loop` for its bootstrap. Claude Code only expands
+a slash command when the prompt starts with one, and gardener's prompts
+start with the headless preamble, so that line was never expanded (measured:
+the command text was absent from the request). Runs loaded their
+instructions by calling the `Skill` tool with the command's name, which
+only works with user commands loaded. Under lean, gardener does the
+lookup itself and puts the command's text in the prompt in place of that
+line:
+
+- **Where it looks**, in Claude Code's order: `~/.claude/skills/<name>/SKILL.md`,
+  `~/.claude/commands/<name>.md`, then the clone's own
+  `.claude/skills/<name>/SKILL.md` and `.claude/commands/<name>.md`.
+  A symlink is followed; a broken one counts as missing.
+- **What it sends**: the file without its YAML frontmatter (`description`,
+  `disable-model-invocation`, `allowed-tools`, `model` and the like only
+  mean something to Claude Code's own command loader, so a command's
+  `allowed-tools` grants nothing here), with `$ARGUMENTS`/`$ARGUMENTS[n]`
+  substituted (empty: gardener passes none) and, for a skill,
+  `${CLAUDE_SKILL_DIR}` set. A shell injection in the command text
+  (an exclamation mark before a backticked command) is left as text, never
+  run. A command marked `disable-model-invocation: true` is inlined like
+  any other.
+- **How it's sent**: on stdin (`claude -p` with no prompt argument). A
+  dev-loop runs past 100 KB, close to Linux's 128 KiB limit on one
+  command-line argument. Every other prompt stays on the command line.
+- **When it's missing**: the run is not started. gardener fails it with
+  `cannot inline the prompt's command: /<name> not found (looked in: ...)`,
+  naming each path, and the `GARDENER_CLAUDE_LEAN=0` opt-out. `tend`
+  already runs `create-dev-loop` first when the dev-loop is missing, and
+  counts a user skill (`~/.claude/skills/<slug>-dev-loop/SKILL.md`) as
+  present as well as a user command.
+
+`GARDENER_CLAUDE_LEAN=0` restores the old behaviour for these modes too:
+user settings load, the prompt carries the bare `/<name>` line on the
+command line, and the run fetches its instructions through the `Skill` tool.
+
+Measured with Claude Code 2.1.337 against a localhost stand-in for the
+Messages API (`ANTHROPIC_BASE_URL` pointed at a server that records each
+request body and answers "ok"), from a clone under `$HOME/.cache`, logged
+in with OAuth, on a machine with a ~2.5 KB user CLAUDE.md and a few dozen
+user skills. Characters are the `system` + `tools` + `messages` of the
+first request; tokens are characters / 4:
+
+| Mode | Before | Lean | Saved per turn |
+|---|---|---|---|
+| report | 24,427 | 19,619 | 4,808 chars (~1,200 tokens, 20%) |
+| implement | 25,179 | 20,375 | 4,804 chars (~1,200 tokens, 19%) |
+| file-issue | 23,506 | 18,702 | 4,804 chars (~1,200 tokens, 20%) |
+| create-dev-loop | 24,171 | 19,367 | 4,804 chars (~1,200 tokens, 20%) |
+| tend | 47,006 | 23,957 | 23,049 chars (~5,800 tokens, 49%) |
+
+How much it saves depends on the machine: a bigger user CLAUDE.md or more
+installed skills saves more. Every request in the lean runs still carried
+the OAuth bearer token, and every run answered. (These rows used a one-line
+test prompt, before `tend` and `create-dev-loop` had their commands inlined.)
+
+With the real `tend` prompt and a 58 KB dev-loop, the same setup (the
+stand-in answered the first request with the `Skill` call a run used to
+make, so the old profiles' second request is where the run first has its
+instructions):
+
+| Profile | First request | Request with the dev-loop loaded | Requests to get there |
+|---|---|---|---|
+| Lean off | 51,906 | 111,315 | 2 |
+| Lean, user settings kept (before) | 28,577 | 87,986 | 2 |
+| Lean, command inlined (now) | 86,695 | 86,695 | 1 |
+
+The first request grows because the instructions now arrive in it, not on
+turn two; the context every later turn resends is 1,291 chars smaller than
+before (24,620 smaller than lean off), and the `Skill` round trip is gone.
+`Skill(code-review)` still ran (measured the same way). `create-dev-loop`'s
+first request went from 24,354 to 111,500 chars for the same reason: an
+85 KB command that the run, which has no `Skill` tool, previously had no
+way to load other than reading the file itself.
+
+## Token accounting
+
+Each run records the token counts Claude Code's JSON result reports
+(`usage`: input, output, cache reads, cache writes), as four columns added
+to the `runs` table. A `command` harness may print the same `usage` object
+(see the contract above); without one the counts are recorded as unknown.
+Where a single number is needed (`gardener status`, the dashboard, budgets,
+`overnight --max-tokens`) it is **input + output + cache writes**. Cache
+reads are shown but not counted: they re-read context an earlier turn
+already paid to write, cost a tenth of an input token, and in a long run
+add up to millions, which would swamp every other number.
 
 ## The command contract
 
@@ -83,13 +203,17 @@ the repo is on the merge allow-list: the same rule that decides whether
   "session_id": "anything that identifies the run on your side",
   "total_cost_usd": 0,
   "permission_denials": [],
-  "blocked": false
+  "blocked": false,
+  "usage": {"input_tokens": 0, "output_tokens": 0,
+            "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
 }
 ```
 
 Only `result` is required. `session_id` is stored where Claude Code's
 session id would be, so put something there you can find the run by
-later (an Orket run id, a ledger path).
+later (an Orket run id, a ledger path). `usage` is optional: each count
+present as a non-negative whole number is recorded with the run (see
+"Token accounting" below), and a missing one is recorded as unknown.
 
 Some failures say nothing about the repo and will hit every repo in an
 `overnight` batch the same way: a model server that's down, a missing
@@ -187,13 +311,14 @@ The routing file is `routing.json` in the state directory
 | `repos.<owner/name>` | `tier` (override the profile), `providers` (pin a list), `local_only` |
 | `tier_tokens` | Tier bounds in estimated tokens (default `{"S": 60000, "M": 400000}`) |
 | `escalate_on` | Which of `blocked`, `timeout`, `tempfail` (exit 75), `error` move a run to the next provider (default all four) |
+| `providers.<name>.budget` | Optional caps, e.g. `{"runs_per_day": 20, "tokens_per_week": 5000000}`. Keys are `runs` or `tokens`, `_per_`, `hour`, `day` or `week`; values positive whole numbers. See [Budgets](#budgets) |
 
 **How a run is routed.** `run_agent` profiles the clone (text files outside
 build/vendor directories, about 4 bytes per token) into tier S, M or L,
 takes the matching rule's providers, and drops any that aren't trusted
 with the mode, are below the tier, aren't local for a `local_only` repo,
-are too small for the repo, can't run here (the readiness check below), or
-fail their health check. It runs the first one left. A blocked, timed-out,
+are too small for the repo, are over their budget, can't run here (the
+readiness check below), or fail their health check. It runs the first one left. A blocked, timed-out,
 exit-75 or failed run moves to the next. A report that ran and found gaps
 is an answer, not a failure. Each step is logged to stderr
 (`gardener: routing: ...`).
@@ -210,7 +335,7 @@ any listed run has one, Discord alerts add a `provider:` line, and the hub
 carries both fields. The cost of a `free` provider's run is recorded as
 unknown, not Claude Code's figure: Claude Code prices every run as if a
 Claude model served it, so a run through a local model reports a price
-nobody paid. Only the final attempt's cost and duration are recorded.
+nobody paid. Only the final attempt's cost, duration and tokens are recorded.
 
 **Concurrency.** Each attempt holds a slot of its provider's
 `concurrency`, so `overnight --concurrency 2` never sends two runs at once
@@ -233,6 +358,36 @@ that holds its key (`api_key_env`). An invalid routing file fails the run
 (and stops `overnight` before its batch), never silently turns routing off.
 With routing on, `overnight`'s pre-flight checks that at least one provider
 trusted with `tend` can run here, instead of checking `GARDENER_HARNESS`.
+
+### Budgets
+
+A provider's `budget` is checked before each run against this device's
+run history: the runs recorded under that provider in the rolling window
+(the last hour, 24 hours or 7 days, ending now), and their tokens (input +
+output + cache writes, see [Token accounting](#token-accounting)). Every
+outcome counts, failures included. A provider at or over any of its limits
+is skipped like an unhealthy one, with the reason logged
+(`gardener: routing: skipped cheap: budget exhausted: 20 runs in the last
+day (budget runs_per_day = 20)`), and the run goes to the next provider.
+
+If that leaves no provider, the run is refused (above) and also marked
+`blocked`: being out of budget is "not now", like an exhausted usage
+window, so `overnight` stops its batch and keeps its resume cursor instead
+of failing the rest of the garden one repo at a time.
+
+Limits worth knowing:
+
+- Budgets are soft. They are checked when a run starts, so runs started
+  together (`overnight --concurrency`) can each pass the check and go over
+  by up to the provider's `concurrency`.
+- Only the attempt that answered is recorded: an attempt that escalated
+  away is not counted against its provider.
+- The history is this device's own. Two devices sharing one account each
+  count only their own runs.
+- Runs with routing off record no provider and never count toward one.
+
+`overnight --max-runs` and `--max-tokens` are simpler caps that work
+without routing ([USAGE.md's "Spending limits"](USAGE.md#spending-limits)).
 
 `gardener route --repo owner/name [--mode report]` explains a decision
 without dispatching anything (see [USAGE.md](USAGE.md#provider-routing)).

@@ -111,7 +111,9 @@ def claude(args: list[str]) -> int:
         Path(record_dir).mkdir(parents=True, exist_ok=True)
         record = {"argv": args, "cwd": os.getcwd(), "stdin": prompt}
         (Path(record_dir) / f"claude-{time.time_ns()}.json").write_text(json.dumps(record, indent=1))
-    print(envelope(total_cost_usd=0.01))
+    print(envelope(total_cost_usd=0.01, usage={"input_tokens": 120, "output_tokens": 30,
+                                               "cache_read_input_tokens": 4000,
+                                               "cache_creation_input_tokens": 900}))
     return 0
 
 

@@ -47,18 +47,22 @@ default `~/.local/state/gardener/`), or wherever `GARDENER_ROUTING` points:
 from gardener.routing.adapters import (
     DEFAULT_KINDS, PROVIDER_SLOTS, ROUTING_ENV, AnthropicEndpointKind, AssumeHealthy, ClaudeCodeKind, CommandKind, DispatchReadiness,
     DispatchRunner, FilesystemProfiler, HttpHealthProbe, JsonFileSource, NullObserver, SemaphoreLimiter,
-    StderrObserver, default_routing_path,
+    StateUsageLedger, StderrObserver, default_routing_path,
 )
-from gardener.routing.core import EX_TEMPFAIL, escalation_trigger, parse_config, route, run_with_escalation
+from gardener.routing.core import (
+    EX_TEMPFAIL, budget_check, escalation_trigger, parse_config, route, run_with_escalation,
+)
 from gardener.routing.model import (
-    TIERS, Decision, Health, Provider, RepoProfile, RoutingConfig, RoutingError, Rule,
+    BUDGET_EXHAUSTED, TIERS, BudgetLimit, Decision, Health, Provider, RepoProfile, RoutingConfig, RoutingError,
+    Rule, Usage,
 )
 from gardener.routing.service import RoutingService
 
 __all__ = [
     "DEFAULT_KINDS", "PROVIDER_SLOTS", "ROUTING_ENV", "TIERS", "EX_TEMPFAIL",
     "AnthropicEndpointKind", "AssumeHealthy", "ClaudeCodeKind", "CommandKind", "DispatchReadiness", "DispatchRunner",
-    "FilesystemProfiler", "HttpHealthProbe", "JsonFileSource", "NullObserver", "SemaphoreLimiter", "StderrObserver",
+    "FilesystemProfiler", "HttpHealthProbe", "JsonFileSource", "NullObserver", "SemaphoreLimiter",
+    "StateUsageLedger", "StderrObserver", "BUDGET_EXHAUSTED", "BudgetLimit", "Usage", "budget_check",
     "Decision", "Health", "Provider", "RepoProfile", "RoutingConfig", "RoutingError", "Rule", "RoutingService",
     "default_routing_path", "escalation_trigger", "load_routing", "parse_config", "route", "run_with_escalation",
 ]

@@ -244,6 +244,27 @@ class ClaudeCodeHarnessArgv(IntegrationCase):
         self.assertEqual(recs[0]["cwd"], str(r.clone))
         self.assertEqual(r.run["outcome"], "report")
         self.assertEqual(r.run["cost_usd"], 0.01)
+        # Token usage from the JSON result is recorded with the run.
+        self.assertEqual((r.run["input_tokens"], r.run["output_tokens"], r.run["cache_read_tokens"],
+                          r.run["cache_write_tokens"]), (120, 30, 4000, 900))
+        # The lean profile is on by default: user settings and commands are
+        # not loaded, and only CLAUDE.md files outside the clone are excluded.
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project,local")
+        self.assertIn("--disable-slash-commands", argv)
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        self.assertFalse(settings["autoMemoryEnabled"])
+        self.assertIn(str(r.clone.parent / "CLAUDE.md"), settings["claudeMdExcludes"])
+        self.assertFalse([p for p in settings["claudeMdExcludes"] if p.startswith(str(r.clone) + "/")])
+
+    def test_lean_profile_can_be_turned_off(self):
+        box = Sandbox(self)
+        box.settings["GARDENER_CLAUDE_BIN"] = box.fake_claude()
+        box.settings["GARDENER_CLAUDE_LEAN"] = "0"
+        r = box.align()
+        self.assertEqual(r.code, 0, r.describe())
+        argv = json.loads(sorted(box.records.glob("claude-*.json"))[0].read_text())["argv"]
+        for flag in ("--setting-sources", "--disable-slash-commands", "--settings"):
+            self.assertNotIn(flag, argv)
 
     def test_timeout_kills_claudes_children(self):
         box = Sandbox(self)

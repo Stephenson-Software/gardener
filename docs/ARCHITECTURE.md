@@ -75,7 +75,8 @@ gardener/
                        policy: routing.json validation, route, escalation),
                        ports/ (one protocol per file: ProviderKind,
                        HealthProbe, Readiness, RepoProfiler, RoutingSource,
-                       ConcurrencyLimiter, AgentRunner, RoutingObserver),
+                       ConcurrencyLimiter, UsageLedger, AgentRunner,
+                       RoutingObserver),
                        adapters/ (one implementation per file), service.py
                        (RoutingService, the composition root). Called by
                        dispatch.run_agent when a routing file exists, by

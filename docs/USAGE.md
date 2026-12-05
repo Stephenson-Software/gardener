@@ -5,7 +5,7 @@ gardener align --repo <owner/repo> [--implement] [--file-issue] [--conventions-s
 gardener tend --repo <owner/repo> [--allow-merge]
 gardener allowlist list | add --repo <owner/repo> | remove --repo <owner/repo>
 gardener garden list | add --repo <owner/repo> | remove --repo <owner/repo>
-gardener overnight [--hours N] [--timeout SECONDS] [--concurrency N] [--strategy round-robin|issue-count|random|parpt] [--rescore-limit N] [--broken-first-limit N] [--no-self-update] [--no-preflight]
+gardener overnight [--hours N] [--timeout SECONDS] [--concurrency N] [--strategy round-robin|issue-count|random|parpt] [--rescore-limit N] [--broken-first-limit N] [--max-runs N] [--max-tokens N] [--no-self-update] [--no-preflight]
 gardener score [--repo <owner/repo>]... [--all] [--limit N] [--stale-days N] [--list [--json]] [--model M] [--timeout SECONDS]
 gardener doctor [-v | --verbose] [--offline]
 gardener status [--repo <owner/repo>] [--limit N]
@@ -90,8 +90,9 @@ several repos, dispatched one after another, nobody watching.
 2. Derives the skill slug from the repo's actual name (`owner/repo` ->
    `repo-dev-loop`, matching the naming every generated
    `<slug>-dev-loop` skill/repo already uses — see `dev_loop.py`),
-   and checks whether `~/.claude/commands/<slug>-dev-loop.md` already
-   resolves to a real file.
+   and checks whether `~/.claude/commands/<slug>-dev-loop.md` (or a user
+   skill, `~/.claude/skills/<slug>-dev-loop/SKILL.md`) already resolves to
+   a real file.
 3. **If no skill exists yet**, dispatches `create-dev-loop` first (a
    distinct, more tightly scoped mode — see `dispatch.py`) to generate and
    register one, then confirms the file actually landed before proceeding.
@@ -444,9 +445,36 @@ one exists:
   (`--timeout` on `align`, `tend` and `overnight` wins).
 - `GARDENER_CLAUDE_BIN`: the Claude Code executable, when it isn't
   `claude` on `PATH`.
+- `GARDENER_CLAUDE_LEAN`: on by default. Claude Code runs start without
+  what a gardener run never uses (your user-level CLAUDE.md, auto-memory,
+  and your user settings, skills and commands), which makes every turn's
+  request smaller and keeps your own permission rules and hooks out of
+  every run. `tend` and `create-dev-loop` get their dev-loop command's
+  text put into the prompt by gardener instead of loading it through your
+  user commands. `0` turns all of it off and restores the old invocation.
+  See [HARNESSES.md's "Lean dispatch"](HARNESSES.md#lean-dispatch).
 
 See [HARNESSES.md](HARNESSES.md) for the command contract, the safety
 differences, and the Ollama and Orket recipes.
+
+## Spending limits
+
+Three ways to bound what gardener spends, all optional:
+
+- `overnight --max-runs N` stops starting new repos once `N` have been
+  dispatched this run.
+- `overnight --max-tokens N` stops starting new repos once the runs
+  recorded since this `overnight` started have used `N` tokens (input +
+  output + cache writes). A batch already started finishes, so with
+  `--concurrency` above 1 it can go over by one batch.
+- With provider routing, a provider's `budget` in `routing.json`
+  (`runs_per_day`, `tokens_per_week`, ...) takes it out of rotation while
+  it's used up; see [HARNESSES.md's "Budgets"](HARNESSES.md#budgets).
+
+Every run records its token usage when the harness reports it. `gardener
+status` shows a `tokens` column once any listed run has one, each
+`done in ...` line prints the counts, and the dashboard shows them under
+each cost.
 
 ## Provider routing
 
@@ -473,7 +501,8 @@ routing is off. `python -m gardener.routing --repo ... --path ... --mode ...`
 is the same explanation without the readiness checks, for any directory.
 
 Routed runs show their provider in `gardener status` (a `*` marks one
-that escalated) and in alerts.
+that escalated) and in alerts. A provider over its `budget` is listed as
+skipped with the reason (`budget exhausted: ...`).
 
 ## Other flags
 

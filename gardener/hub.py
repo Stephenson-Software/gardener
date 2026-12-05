@@ -203,6 +203,7 @@ WIRE_FIELDS = (
     "run_uuid", "device", "repo", "timestamp", "mode", "outcome",
     "gap_summary", "exit_code", "duration_ms", "cost_usd", "claude_session_id",
     "provider", "escalated_from",
+    "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
 )
 
 
@@ -221,6 +222,10 @@ def run_to_wire(run: state.Run) -> dict:
         "claude_session_id": run.claude_session_id,
         "provider": run.provider,
         "escalated_from": run.escalated_from,
+        "input_tokens": run.input_tokens,
+        "output_tokens": run.output_tokens,
+        "cache_read_tokens": run.cache_read_tokens,
+        "cache_write_tokens": run.cache_write_tokens,
     }
 
 
@@ -1109,6 +1114,12 @@ def run_from_wire(row: object, device: str) -> state.Run:
             raise InvalidRun(f"{name} must be a finite number of at most {MAX_RUN_NUMBER}")
         return kind(value)
 
+    def count(name: str) -> Optional[int]:
+        value = number(name, int)
+        if value is not None and value < 0:
+            raise InvalidRun(f"{name} must not be negative")
+        return value
+
     run_uuid = text("run_uuid")
     try:
         uuid.UUID(run_uuid)
@@ -1143,6 +1154,9 @@ def run_from_wire(row: object, device: str) -> state.Run:
         # never sends them, and a hub from before ignores them.
         provider=text("provider", required=False, limit=64),
         escalated_from=text("escalated_from", required=False, limit=500),
+        # Optional the same way: a device from before token accounting
+        # sends none, and a hub from before ignores them.
+        **{name: count(name) for name in state.TOKEN_COLUMNS},
     )
 
 

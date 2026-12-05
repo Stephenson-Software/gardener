@@ -13,11 +13,13 @@ from typing import Mapping, Optional
 from gardener.dispatch import HarnessConfig, Mode
 from gardener.routing import core
 from gardener.routing.adapters import (
-    DEFAULT_KINDS, PROVIDER_SLOTS, AssumeHealthy, FilesystemProfiler, HttpHealthProbe, StderrObserver,
+    DEFAULT_KINDS, PROVIDER_SLOTS, AssumeHealthy, FilesystemProfiler, HttpHealthProbe, StateUsageLedger,
+    StderrObserver,
 )
 from gardener.routing.model import Decision, Provider, RepoProfile, RoutingConfig
 from gardener.routing.ports import (
     AgentRunner, ConcurrencyLimiter, HealthProbe, ProviderKind, Readiness, RepoProfiler, RoutingObserver,
+    UsageLedger,
 )
 
 
@@ -29,6 +31,7 @@ class RoutingService:
     health: HealthProbe = field(default_factory=HttpHealthProbe)
     limiter: ConcurrencyLimiter = PROVIDER_SLOTS
     observer: RoutingObserver = field(default_factory=StderrObserver)
+    ledger: UsageLedger = field(default_factory=StateUsageLedger)
 
     def harness_config(self, provider: Provider, base: HarnessConfig) -> HarnessConfig:
         """The `HarnessConfig` `dispatch.run_agent` would run this provider with."""
@@ -41,7 +44,9 @@ class RoutingService:
                readiness: Optional[Readiness] = None) -> tuple:
         """(decision, profile) for a run of `mode` on `repo`, whose clone is at `path`."""
         profile = self.profile(path)
-        return core.route(self.config, mode, repo, profile, health=self.health, readiness=readiness), profile
+        decision = core.route(self.config, mode, repo, profile, health=self.health, readiness=readiness,
+                              ledger=self.ledger)
+        return decision, profile
 
     def dispatch(self, mode: Mode, repo: str, path: Path, runner: AgentRunner, base: HarnessConfig,
                  readiness: Optional[Readiness] = None, **run_kwargs) -> tuple:
@@ -69,7 +74,8 @@ class RoutingService:
         try:
             if not path.is_dir():
                 return None
-            decision = core.route(self.config, mode, repo, self.profile(path), health=AssumeHealthy())
+            decision = core.route(self.config, mode, repo, self.profile(path), health=AssumeHealthy(),
+                                  ledger=self.ledger)
         except Exception:  # noqa: BLE001 - see docstring
             return None
         return decision.candidates[0].name if decision.candidates else None

@@ -757,6 +757,10 @@ def build_status(
                 "summary": r.gap_summary,
                 "duration_ms": r.duration_ms,
                 "cost_usd": r.cost_usd,
+                # Counted tokens (state.COUNTED_TOKENS_SQL) and cache reads,
+                # None where the harness reported no usage.
+                "tokens": r.counted_tokens,
+                "cache_read_tokens": r.cache_read_tokens,
                 "device": r.device,
             }
             for r in runs
@@ -777,6 +781,7 @@ def build_status(
             "session_started_at": session.started_at,
             "session_ended_at": session.ended_at,
             "session_duration_ms": session.duration_ms,
+            "session_tokens": session.tokens,
         },
         # The session's error rows, not just the count in `stats` — see
         # `SessionStats.errors_detail` for why a count alone misreads a
@@ -798,6 +803,7 @@ def build_status(
                 "errors": d.errors,
                 "cost_usd": round(d.cost_usd, 2),
                 "duration_ms": d.duration_ms,
+                "tokens": d.tokens,
             }
             for d in state.daily_stats(db_path=db_path, days=history_days)
         ],
@@ -1551,6 +1557,13 @@ function esc(s) {
     ({"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;","'":"&#39;"}[c]));
 }
 function fmtCost(c) { return c == null ? "—" : "$" + c.toFixed(2); }
+// Token counts under a cost, the same short form `gardener status` prints;
+// nothing at all for a run (or day) with no usage recorded.
+function fmtTok(n) {
+  if (n == null || !n) return "";
+  const t = n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
+  return `<div class="tok muted num">${t} tok</div>`;
+}
 // Adaptive, because the same formatter now covers both ends of the range
 // it was written for and never used at: a single tend is ~700-1000s, while
 // a session total is hours. A flat seconds rendering would print a night
@@ -2524,7 +2537,7 @@ function renderHistory(days) {
       <td role="cell" data-label="Day">${esc(d.day)}</td>
       <td class="num" role="cell" data-label="Runs">${d.runs}</td>
       <td class="num ${d.errors ? "outcome-error" : "muted"}" role="cell" data-label="Errors">${d.errors}</td>
-      <td class="num" role="cell" data-label="Cost">${fmtCost(d.cost_usd)}</td>
+      <td class="num" role="cell" data-label="Cost">${fmtCost(d.cost_usd)}${fmtTok(d.tokens)}</td>
       <td class="num" role="cell" data-label="Time">${esc(fmtDur(d.duration_ms))}</td>
     </tr>
   `).join("") || `<tr class="is-empty" role="row"><td colspan="5" class="empty" role="cell">no history yet</td></tr>`;
@@ -2677,6 +2690,8 @@ function renderStatus(data) {
   document.getElementById("session-window").textContent =
     st.session_run_count
       ? sessionWindow(st) + (st.session_duration_ms ? " · " + fmtDur(st.session_duration_ms) + " spent" : "")
+        + (st.session_tokens ? " · " + (st.session_tokens >= 1e6 ? (st.session_tokens / 1e6).toFixed(2) + "M"
+          : (st.session_tokens / 1e3).toFixed(1) + "k") + " tokens" : "")
       : "";
   const liveCount = data.in_progress.length;
   document.getElementById("stats").innerHTML = `
@@ -2745,7 +2760,7 @@ function renderStatus(data) {
         <td class="mode" role="cell" data-label="Mode">${esc(r.mode)}</td>
         <td class="outcome outcome-${esc(r.outcome)}" role="cell" data-label="Outcome">${esc(r.outcome)}</td>
         <td class="dur num" role="cell" data-label="Time taken">${esc(fmtDur(r.duration_ms))}</td>
-        <td class="cost" role="cell" data-label="Cost">${fmtCost(r.cost_usd)}</td>
+        <td class="cost" role="cell" data-label="Cost">${fmtCost(r.cost_usd)}${fmtTok(r.tokens)}</td>
         <td class="summary" role="cell" data-label="Summary">${linkifyRefs(r.summary, r.repo)}</td>
         ${multiDevice ? `<td class="device" role="cell" data-label="Device">${esc(r.device || "—")}</td>` : ""}
       </tr>`;

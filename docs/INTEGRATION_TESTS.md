@@ -66,7 +66,12 @@ The rest of a dispatch's life, still with stand-in agents and no network:
   - `merge_allowed` is set only with `--allow-merge` and the repo on the
     allow-list;
   - a missing dev-loop skill is bootstrapped inside the sandbox's HOME,
-    never the operator's.
+    never the operator's;
+  - on the Claude Code harness (a fake `claude` that records its argv and
+    stdin), a lean `tend` loads no user settings and gets its dev-loop's
+    text, frontmatter stripped, on stdin; with `GARDENER_CLAUDE_LEAN=0` the
+    prompt is back on the command line with its bare `/<slug>-dev-loop`
+    line.
 - **`overnight`:**
   - with `--concurrency 2`, every garden repo is tended, and no log line is
     glued to another;

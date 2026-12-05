@@ -141,6 +141,40 @@ class Tend(IntegrationCase):
             self.assertTrue(d.startswith(str(box.home)), f"create-dev-loop was pointed outside the sandbox: {d}")
         self.assertEqual(box.write_gh_calls(), [])
 
+    def claude_code_tend(self, lean: str | None = None):
+        """`tend` on the default harness, through the fake `claude` that
+        records its argv and stdin."""
+        box = Sandbox(self, local_github=True, fake_home=True)
+        box.settings["GARDENER_CLAUDE_BIN"] = box.fake_claude()
+        if lean is not None:
+            box.settings["GARDENER_CLAUDE_LEAN"] = lean
+        box.add_remote()
+        command = box.install_dev_loop_skill()
+        command.write_text("---\ndescription: x\ndisable-model-invocation: true\n---\n" + command.read_text())
+        r = box.cli("tend", "--repo", box.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        recs = [json.loads(p.read_text()) for p in sorted(box.records.glob("claude-*.json"))]
+        self.assertEqual(len(recs), 1, r.stderr)
+        self.assertEqual(box.write_gh_calls(), [])
+        return recs[0]
+
+    def test_lean_tend_inlines_its_dev_loop_and_drops_user_settings(self):
+        rec = self.claude_code_tend()
+        argv = rec["argv"]
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project,local")
+        self.assertEqual(argv[argv.index("-p") + 1], "--output-format", "the prompt belongs on stdin")
+        self.assertIn("A stand-in dev-loop skill for the integration suite.", rec["stdin"])
+        self.assertNotIn("disable-model-invocation", rec["stdin"])
+        self.assertTrue(rec["stdin"].startswith("HEADLESS DISPATCH"))
+
+    def test_lean_off_tend_is_the_old_invocation(self):
+        rec = self.claude_code_tend(lean="0")
+        argv = rec["argv"]
+        self.assertNotIn("--setting-sources", argv)
+        prompt = argv[argv.index("-p") + 1]
+        self.assertRegex(prompt, r"(?m)^/[a-z0-9-]+-dev-loop$")
+        self.assertNotIn("A stand-in dev-loop skill", prompt)
+
 
 class Overnight(IntegrationCase):
     def garden(self, behaviour="ok-json", unscoped="tend,create-dev-loop"):

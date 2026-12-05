@@ -156,7 +156,7 @@ class NoRoutingFileTests(Tmp):
                   harness_config=HarnessConfig(), repo="o/r")
         mock_run_claude.assert_called_once_with(
             Mode.TEND, "p", Path("/tmp"), add_dirs=None, model="m", timeout=7, mode_spec=spec,
-            claude_bin=dispatch.CLAUDE_BIN,
+            claude_bin=dispatch.CLAUDE_BIN, lean=True,
         )
 
     @patch("gardener.dispatch.run_claude")
@@ -179,9 +179,9 @@ class RoutedDispatchTests(Tmp):
         super().setUp()
         self.write_routing()
 
-    def run_routed(self, mode=Mode.REPORT, repo="o/r", **kw):
+    def run_routed(self, mode=Mode.REPORT, repo="o/r", prompt="p", **kw):
         with redirect_stderr(io.StringIO()) as err:
-            res = run_agent(mode, "p", self.clone, harness_config=HarnessConfig(), repo=repo,
+            res = run_agent(mode, prompt, self.clone, harness_config=HarnessConfig(), repo=repo,
                             routing_path=self.routing_file, **kw)
         return res, err.getvalue()
 
@@ -209,8 +209,15 @@ class RoutedDispatchTests(Tmp):
     @patch("gardener.dispatch._run_in_process_group")
     def test_write_modes_keep_their_mode_spec(self, mock_run):
         mock_run.return_value = ok_json()
-        res, _ = self.run_routed(mode=Mode.TEND, mode_spec=dispatch.tend_mode_spec(False))
+        # A routed lean tend still gets its dev-loop inlined (here, the clone's own).
+        command = Path(self.clone) / ".claude" / "commands" / "routed-wiring-test-dev-loop.md"
+        command.parent.mkdir(parents=True)
+        command.write_text("---\ndisable-model-invocation: true\n---\nPhase 1.\n")
+        res, _ = self.run_routed(mode=Mode.TEND, mode_spec=dispatch.tend_mode_spec(False),
+                                 prompt="PRE\n\n/routed-wiring-test-dev-loop\n")
         argv = mock_run.call_args.args[0]
+        self.assertIn("Phase 1.", mock_run.call_args.kwargs["input"])
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project,local")
         self.assertEqual(argv[0], dispatch.CLAUDE_BIN)
         self.assertEqual(argv[argv.index("--permission-mode") + 1],
                          dispatch.tend_mode_spec(False).permission_mode)
@@ -245,6 +252,68 @@ class RoutedDispatchTests(Tmp):
         self.assertIsNone(res.provider)
         self.assertIn("routing refused this run", res.failure_reason)
         self.assertIn("local_only", res.failure_reason)
+
+
+class BudgetWiringTests(Tmp):
+    """A provider's `budget` is checked against the real run history
+    (`state.provider_usage` through `StateUsageLedger`), in the state dir the
+    fence points at."""
+
+    def setUp(self):
+        super().setUp()
+        raw = json.loads(json.dumps(ROUTING))
+        raw["providers"]["local-gpu"]["budget"] = {"runs_per_day": 1}
+        raw["providers"]["claude-sub"]["budget"] = {"tokens_per_day": 5000}
+        self.write_routing(raw)
+
+    def record(self, provider, **tokens):
+        state.record_run(state.Run(repo="o/x", mode="report", outcome="report", timestamp=state.now_iso(),
+                                   provider=provider, device="d", **tokens))
+
+    def run_routed(self, repo="o/r"):
+        with redirect_stderr(io.StringIO()) as err:
+            res = run_agent(Mode.REPORT, "p", self.clone, harness_config=HarnessConfig(), repo=repo,
+                            routing_path=self.routing_file)
+        return res, err.getvalue()
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_exhausted_provider_is_skipped_and_the_next_one_runs(self, mock_run):
+        self.record("local-gpu")
+        mock_run.return_value = ok_json()
+        res, err = self.run_routed()
+        self.assertEqual(mock_run.call_args.args[0][0], dispatch.CLAUDE_BIN)
+        self.assertEqual(res.provider, "claude-sub")
+        self.assertIn("skipped local-gpu: budget exhausted: 1 runs in the last day", err)
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_every_provider_exhausted_is_refused_and_blocked(self, mock_run):
+        self.record("local-gpu")
+        self.record("claude-sub", input_tokens=4000, output_tokens=500, cache_write_tokens=500,
+                    cache_read_tokens=10**7)
+        res, _ = self.run_routed()
+        mock_run.assert_not_called()
+        self.assertFalse(res.ok)
+        # Out of budget is "not now": overnight stops its batch on it.
+        self.assertTrue(res.blocked)
+        self.assertIn("routing refused this run", res.failure_reason)
+        self.assertIn(routing.BUDGET_EXHAUSTED, res.failure_reason)
+        self.assertEqual(cli._reason_for_text(res.failure_reason)[0],
+                         "every routing provider that could take the run is out of budget")
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_cache_reads_do_not_count_toward_a_token_budget(self, mock_run):
+        self.record("local-gpu")
+        self.record("claude-sub", input_tokens=10, cache_read_tokens=10**7)
+        mock_run.return_value = ok_json()
+        res, _ = self.run_routed()
+        self.assertEqual(res.provider, "claude-sub")
+
+    @patch("gardener.dispatch._run_in_process_group")
+    def test_routed_result_carries_token_usage(self, mock_run):
+        mock_run.return_value = completed({"result": "ok", "is_error": False,
+                                           "usage": {"input_tokens": 7, "output_tokens": 8}})
+        res, _ = self.run_routed()
+        self.assertEqual((res.provider, res.input_tokens, res.output_tokens), ("local-gpu", 7, 8))
 
 
 class CommandProviderScopeTests(Tmp):
@@ -301,17 +370,24 @@ class EndpointProviderTests(Tmp):
         env.start()
         self.addCleanup(env.stop)
 
-    def run_routed(self, mode=Mode.REPORT, **kw):
+    def run_routed(self, mode=Mode.REPORT, prompt="p", **kw):
         with redirect_stderr(io.StringIO()) as err:
-            res = run_agent(mode, "p", self.clone, harness_config=HarnessConfig(), repo="o/r",
+            res = run_agent(mode, prompt, self.clone, harness_config=HarnessConfig(), repo="o/r",
                             routing_path=self.routing_file, **kw)
         return res, err.getvalue()
 
     @patch("gardener.dispatch._run_in_process_group")
     def test_the_endpoint_reaches_claude_through_its_environment_only(self, mock_run):
         mock_run.return_value = ok_json(cost=0.4)
-        res, err = self.run_routed(mode=Mode.TEND, mode_spec=dispatch.tend_mode_spec(False))
+        # A lean tend inlines its dev-loop, so the prompt has to name one.
+        command = Path(self.clone) / ".claude" / "commands" / "endpoint-wiring-test-dev-loop.md"
+        command.parent.mkdir(parents=True)
+        command.write_text("---\ndisable-model-invocation: true\n---\nPhase 1.\n")
+        res, err = self.run_routed(mode=Mode.TEND, mode_spec=dispatch.tend_mode_spec(False),
+                                   prompt="PRE\n\n/endpoint-wiring-test-dev-loop\n")
         argv, env = mock_run.call_args.args[0], mock_run.call_args.kwargs["env"]
+        self.assertIn("Phase 1.", mock_run.call_args.kwargs["input"])          # lean applies to an endpoint too
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project,local")
         self.assertEqual(argv[0], dispatch.CLAUDE_BIN)
         self.assertEqual(argv[argv.index("--model") + 1], "local-coder")
         self.assertEqual(argv[argv.index("--permission-mode") + 1], dispatch.tend_mode_spec(False).permission_mode)

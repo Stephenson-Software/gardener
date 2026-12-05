@@ -514,6 +514,36 @@ def has_time_for_another_repo(
     return elapsed_seconds + per_repo_timeout_seconds <= budget_seconds
 
 
+def cap_stop_reason(
+    dispatched: int,
+    tokens_used: int,
+    max_runs: Optional[int] = None,
+    max_tokens: Optional[int] = None,
+) -> Optional[str]:
+    """Why `--max-runs`/`--max-tokens` stop this overnight run before its
+    next batch, or None to carry on. Both are caps on *starting* another
+    batch, like the time budget: a batch already dispatched runs to the end,
+    so `--max-tokens` can be overshot by up to one batch's worth.
+
+    `dispatched` counts repos actually handed to an agent (a lock-skipped
+    repo is not); `tokens_used` is the counted tokens (`state.COUNTED_TOKENS_SQL`)
+    of runs recorded since this overnight run started. A cap of None is
+    no cap — the default, and what keeps a run with neither flag exactly
+    what it always was."""
+    if max_runs is not None and dispatched >= max_runs:
+        return f"--max-runs {max_runs} reached ({dispatched} dispatched)"
+    if max_tokens is not None and tokens_used >= max_tokens:
+        return f"--max-tokens {max_tokens:,} reached ({tokens_used:,} tokens recorded this run)"
+    return None
+
+
+def cap_batch(repo_batch: list, dispatched: int, max_runs: Optional[int] = None) -> list:
+    """`repo_batch` cut so this batch can't take the run past `--max-runs`."""
+    if max_runs is None:
+        return list(repo_batch)
+    return list(repo_batch[: max(0, max_runs - dispatched)])
+
+
 # Best-effort matches against the `GARDENER_SUMMARY:`/`DECISION NEEDED:`
 # line formats `dev_loop.py`'s `build_tend_prompt` already asks the
 # dispatched Claude run to produce (see its docstring) — the same

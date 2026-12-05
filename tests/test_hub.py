@@ -1429,3 +1429,34 @@ class TestMintToken(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTokenFieldsOnTheWire(unittest.TestCase):
+    """Token counts ride along additively, like `provider`: a device that
+    never sends them (older gardener) still pushes, and bad values are refused."""
+
+    def _wire(self, **tokens):
+        run = state.Run(repo="owner/a", mode="tend", outcome="tend", timestamp="2026-12-04T01:00:00+00:00",
+                        device="box", run_uuid=str(uuid.uuid4()), **tokens)
+        return hub.run_to_wire(run)
+
+    def test_round_trip(self):
+        row = self._wire(input_tokens=1, output_tokens=2, cache_read_tokens=3, cache_write_tokens=4)
+        run = hub.run_from_wire(json.loads(json.dumps(row)), "box")
+        self.assertEqual((run.input_tokens, run.output_tokens, run.cache_read_tokens, run.cache_write_tokens),
+                         (1, 2, 3, 4))
+        self.assertEqual(set(state.TOKEN_COLUMNS) <= set(hub.WIRE_FIELDS), True)
+
+    def test_an_older_device_without_tokens_is_accepted(self):
+        row = self._wire()
+        for name in state.TOKEN_COLUMNS:
+            row.pop(name)
+        self.assertIsNone(hub.run_from_wire(row, "box").input_tokens)
+
+    def test_bad_counts_are_refused(self):
+        for bad in (-1, "12", True, float("inf")):
+            with self.subTest(bad=bad):
+                row = self._wire()
+                row["output_tokens"] = bad
+                with self.assertRaises(hub.InvalidRun):
+                    hub.run_from_wire(row, "box")

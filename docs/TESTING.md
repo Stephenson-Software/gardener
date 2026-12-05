@@ -33,7 +33,12 @@ patching: routing-file validation (including that a routing file can never
 widen a `command` harness's unscoped modes, and that a new provider kind
 plugs in without core changes), rule matching, per-repo
 tier/provider/`local_only` overrides, context and tier filters, readiness
-before health, a paused provider being skipped, escalation through
+before health, a paused provider being skipped, per-provider budgets
+(`budget` parsing and its rejected shapes, an exhausted runs or tokens
+limit skipping the provider with a `budget exhausted` reason before
+readiness and health are asked, each window queried once, a provider with
+no budget never asking the `UsageLedger`, no candidate rather than a
+default when every provider is exhausted), escalation through
 tempfail/timeout/blocked with slots held and the observer told, and refusal
 with no candidates. Each production adapter is checked against its port
 (the HTTP health contract, the filesystem profiler and tiers on temp
@@ -89,7 +94,12 @@ two run at once, and a slot is released when a run raises.
 never puts two repos planned for a cap-1 provider in one batch, and never
 reorders; `cmd_overnight` uses it only with a routing file and
 `--concurrency` > 1, and stops before its batch on an invalid routing
-file. Provenance: `provider`/`escalated_from` round-trip through sqlite
+file. Budgets against the real run history: a provider over `runs_per_day`
+is skipped and the next one runs, every provider over budget is refused
+*and* `blocked` (so `overnight` stops with the cursor withheld, and
+`_blocking_reason` names the budget), cache reads don't count toward a
+token budget, and a routed result carries its token usage.
+Provenance: `provider`/`escalated_from` round-trip through sqlite
 and the hub wire format, an older db gains the columns with its rows
 intact, a push without them is still accepted, `cmd_align` passes the repo
 to `run_agent` and records and alerts the provider, a refused run is
@@ -122,16 +132,34 @@ default branch` wrapper the network class always arrives inside is
 deliberately *not* enough to classify on its own, that the retry stops as
 soon as auth recovers and gives up once the backoff is exhausted, and that a
 usage limit is flagged blocked but never retried), always with `sleep_fn`
-injected so no test actually sleeps. Every mode with `Bash` but not the
-merge pattern gets the `gh pr merge` deny rule, and a merge-eligible `tend`
-doesn't; `tests/test_state.py`
+injected so no test actually sleeps. The lean profile is covered too:
+tool scoping (`--tools`, `--permission-mode`, `--allowedTools`,
+`--disallowedTools`) is identical with it on and off for every mode, and
+every mode gets `--setting-sources project,local` (a lean `tend` argv
+never names the `user` source, merge-eligible or not), every mode but
+`tend` gets `--disable-slash-commands` (it would take away `tend`'s
+`Skill(code-review)`), a lean `tend`/`create-dev-loop` prompt has its
+`/<command>` line inlined and goes on stdin while lean off sends the old
+argv, a missing command is a `DispatchError` naming every place looked in
+and the `GARDENER_CLAUDE_LEAN=0` opt-out, the `--settings` JSON
+turns auto-memory off and excludes only CLAUDE.md files outside the clone,
+`GARDENER_CLAUDE_LEAN` defaults on and rejects unknown values; every mode
+with `Bash` but not the merge pattern gets the `gh pr merge` deny rule;
+and token usage is read from the JSON result (and a `command` harness's
+optional `usage`), with a missing or malformed `usage` recorded as unknown
+rather than failing the run; `tests/test_state.py`
 also pins the `GARDENER_STATE_DIR` contract across every module that
 resolves it — `state.py`, `garden.py`, `merge_allowlist.py`,
 `overnight.py`, `notify.py`, `run_log.py`, `repo_lock.py`, and
 `sessions.py` each carry their own private copy of that resolution, so one
 test asserts all nine helpers land under the override and another that they all fall back to
 `~/.local/state/gardener`, filenames asserted verbatim so a rename that
-would orphan a deployed box's on-disk state is caught too.
+would orphan a deployed box's on-disk state is caught too. Its token-accounting tests
+round-trip the four token columns, add them to a pre-routing db without
+touching its rows (readers on the unmigrated db still work, reporting 0),
+sum counted tokens (cache reads excluded) per session and per day, and pin
+`provider_usage`: only that provider, only inside the window, a run with no
+usage still counted as a run.
 `TestDeviceIdentityMigration` builds a db with the pre-RFC-0007 schema
 verbatim and asserts the migration adds `run_uuid`/`device`/`pushed_at`
 without changing any existing row, gives legacy rows deterministic uuids,
@@ -452,7 +480,9 @@ device side: `hub.env`/env precedence, the outbox draining oldest first
 in batches, the dispatch-path deadline leaving the rest queued, an
 unreachable hub never raising and keeping the run queued, recording a run
 pushing it through `cli._safe_record_run`, `hub sync` backfilling a
-pre-RFC-0007 history and being a no-op the second time, and
+pre-RFC-0007 history and being a no-op the second time, the token counts
+round-tripping on the wire while a push without them is still accepted and
+a negative, non-numeric or infinite count is refused, and
 (`TestUnusableHub`, against a loopback stand-in for a misconfigured proxy)
 a scheme-less URL, an unsendable token, a truncated answer, or a 200 that
 isn't the JSON object expected all arriving as a `HubError` with the token
@@ -504,7 +534,8 @@ pure rotation/batching/budget/resume-cursor/outcome-classification logic
 with real files in a tmp dir, including `order_by_issue_count` (pure sort
 over an already-fetched count mapping), `random_order` (injectable
 `random.Random`), `resume_order`/`next_attempted` (the name-keyed
-cursor's cycle-completion and reset logic), that the cursor reader never
+cursor's cycle-completion and reset logic), the `--max-runs`/`--max-tokens`
+caps (`cap_stop_reason`, and `cap_batch` cutting a batch short), that the cursor reader never
 `stat`s the file before opening it (`Path.exists` patched to raise the
 `ENOSYS` from issue #155, with the read still succeeding), and
 `build_batch_summary`'s treatment of a lock-skipped `RepoOutcome` (listed
@@ -520,7 +551,15 @@ raising `ValueError`, and the atomic save's sibling `.tmp` file not left
 behind; `tests/test_dev_loop.py` covers `slugify_repo_name`/`skill_slug`
 (lowercasing, collapsing non-alphanumeric runs, stripping edge separators,
 and a name with nothing left raising), `has_dev_loop_skill` against a tmp
-commands dir (a broken symlink reads as absent), `step6_unreachable` in
+commands dir (a broken symlink reads as absent; a user skill counts),
+the command resolver behind lean inlining (`find_command`'s user skill >
+user command > project skill > project command order, `render_command`
+stripping frontmatter including an overlay's `disable-model-invocation`,
+CRLF/BOM, unclosed frontmatter left alone, `$ARGUMENTS`/`$ARGUMENTS[n]`,
+`${CLAUDE_SKILL_DIR}`, shell injections left as text; `inline_command`
+replacing only the command line, ignoring paths like `/usr/bin`, naming
+every location when a command is missing, and working on both real prompt
+builders' output), `step6_unreachable` in
 both directions — false against the real `MODE_SPECS[Mode.CREATE_DEV_LOOP]`,
 true once `Bash(gh repo create *)` is withdrawn from a patched copy — and
 the two prompt builders: the create-dev-loop prompt naming the exact slug,

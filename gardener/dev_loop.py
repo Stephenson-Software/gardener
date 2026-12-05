@@ -38,10 +38,36 @@ in this ecosystem uses. `build_create_dev_loop_prompt()` below computes the
 correct slug itself (from the repo's actual name, the part after the `/`)
 and tells the dispatched run to use that exact string rather than deriving
 one from the directory name.
+
+## Inlining the command (lean dispatch)
+
+Both prompts below name their command on a line of its own (`/<slug>`,
+`/create-dev-loop`) after the headless preamble. Claude Code only expands a
+slash command when the prompt *starts* with one, so that line was never
+expanded on its own (measured against a localhost stand-in for the API:
+the command text was absent from the request). Runs found it by calling
+the `Skill` tool with the command's name, which only works while the
+operator's user commands are loaded and the command is not marked
+`disable-model-invocation: true`.
+
+Under the lean profile (`GARDENER_CLAUDE_LEAN`, on by default) gardener
+resolves the command itself (`find_command`) and puts its text in the
+prompt in place of that line (`inline_command`), so the run needs neither
+user settings nor the `Skill` tool to read its instructions. Resolution
+follows Claude Code's own order: a user skill, then a user command, then
+the clone's own `.claude/skills/` and `.claude/commands/`. The YAML
+frontmatter is dropped (`render_command`): its `description`, `model`,
+`allowed-tools` and `disable-model-invocation` keys only mean something to
+Claude Code's own command loader, and an inlined command grants no tools
+beyond gardener's `--allowedTools`. `$ARGUMENTS` is substituted the way
+Claude Code does. Claude Code's shell injection (an exclamation mark
+followed by a backticked command) is left as text and never run: gardener
+runs nothing a dispatch's tool scoping doesn't cover.
 """
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -53,6 +79,9 @@ from typing import Optional
 # changes, these change with it.
 LOCAL_SKILLS_DIR = Path.home() / "local-skills"
 COMMANDS_DIR = Path.home() / ".claude" / "commands"
+# User-level skills (`<name>/SKILL.md`), which Claude Code also answers a
+# `/<name>` with, ahead of a command of the same name.
+SKILLS_DIR = Path.home() / ".claude" / "skills"
 
 _SLUG_STRIP_RE = re.compile(r"[^a-z0-9]+")
 
@@ -81,10 +110,112 @@ def skill_source_path(slug: str) -> Path:
 
 
 def has_dev_loop_skill(slug: str) -> bool:
-    """True only if the slash command actually resolves to a real file —
-    `Path.exists()` follows symlinks and returns False for a broken one, so
-    a stale/dangling symlink correctly counts as "no skill", not "has one"."""
-    return skill_command_path(slug).exists()
+    """True only if the slash command actually resolves to a real file, as
+    a user command or a user skill (`find_command`). `Path.is_file()`
+    follows symlinks and returns False for a broken one, so a stale/dangling
+    symlink correctly counts as "no skill", not "has one"."""
+    return find_command(slug) is not None
+
+
+class CommandNotFoundError(LookupError):
+    """`inline_command` could not find the command a prompt names."""
+
+
+def command_candidates(name: str, cwd: Optional[Path] = None) -> list[Path]:
+    """Where a `/<name>` resolves from, in Claude Code's precedence order:
+    user skill, user command, then (with `cwd`) the clone's own skill and
+    command. A skill beats a command of the same name at the same level."""
+    paths = [SKILLS_DIR / name / "SKILL.md", COMMANDS_DIR / f"{name}.md"]
+    if cwd is not None:
+        project = Path(cwd) / ".claude"
+        paths += [project / "skills" / name / "SKILL.md", project / "commands" / f"{name}.md"]
+    return paths
+
+
+def find_command(name: str, cwd: Optional[Path] = None) -> Optional[Path]:
+    """The file `/<name>` resolves to, or None."""
+    for path in command_candidates(name, cwd):
+        if path.is_file():
+            return path
+    return None
+
+
+_FRONTMATTER_FENCE = "---"
+_ARGUMENT_INDEX_RE = re.compile(r"\$ARGUMENTS\[(\d+)\]")
+
+
+def strip_frontmatter(text: str) -> str:
+    """`text` without a leading YAML frontmatter block (`---` ... `---`).
+    Text with no closing fence is returned unchanged rather than guessed
+    at."""
+    text = text.lstrip("\ufeff")
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip() != _FRONTMATTER_FENCE:
+        return text
+    for i in range(1, len(lines)):
+        if lines[i].rstrip() == _FRONTMATTER_FENCE:
+            return "".join(lines[i + 1:]).lstrip("\r\n")
+    return text
+
+
+def render_command(text: str, arguments: str = "", skill_dir: Optional[Path] = None) -> str:
+    """A command file's text as Claude Code would send it: frontmatter
+    dropped, `$ARGUMENTS[n]` and `$ARGUMENTS` substituted, and (for a
+    skill) `${CLAUDE_SKILL_DIR}` set to its directory. As in Claude Code,
+    arguments given to a command that never uses `$ARGUMENTS` are appended
+    on an `ARGUMENTS:` line."""
+    body = strip_frontmatter(text)
+    uses_arguments = "$ARGUMENTS" in body
+    if uses_arguments:
+        try:
+            parts = shlex.split(arguments)
+        except ValueError:
+            parts = arguments.split()
+
+        def nth(match: re.Match) -> str:
+            index = int(match.group(1))
+            return parts[index] if index < len(parts) else ""
+
+        body = _ARGUMENT_INDEX_RE.sub(nth, body).replace("$ARGUMENTS", arguments)
+    if skill_dir is not None:
+        body = body.replace("${CLAUDE_SKILL_DIR}", str(skill_dir))
+    body = body.rstrip("\r\n")
+    if arguments and not uses_arguments:
+        body += f"\n\nARGUMENTS: {arguments}"
+    return body
+
+
+# A prompt line that is only a slash command (and optional arguments), e.g.
+# `/foo-dev-loop`. A path such as `/usr/bin` never matches: names hold no `/`.
+_COMMAND_LINE_RE = re.compile(r"^/([A-Za-z0-9][A-Za-z0-9_.:-]*)(?:[ \t]+(\S.*?))?[ \t]*$", re.MULTILINE)
+
+
+def inline_command(prompt: str, cwd: Optional[Path] = None) -> str:
+    """`prompt` with its first `/<name>` line replaced by that command's
+    text (module docstring, "Inlining the command"). Raises
+    CommandNotFoundError when the prompt names no command or the command
+    resolves to no file, naming every place that was looked in."""
+    match = _COMMAND_LINE_RE.search(prompt)
+    if match is None:
+        raise CommandNotFoundError("the prompt names no /<command> line to inline")
+    name, arguments = match.group(1), match.group(2) or ""
+    path = find_command(name, cwd)
+    if path is None:
+        looked = ", ".join(str(p) for p in command_candidates(name, cwd))
+        raise CommandNotFoundError(f"/{name} not found (looked in: {looked})")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise CommandNotFoundError(f"/{name}: could not read {path}: {e}") from None
+    skill_dir = path.parent if path.name == "SKILL.md" else None
+    body = render_command(text, arguments, skill_dir=skill_dir)
+    block = (
+        f"=== /{name}: the command's instructions, inlined by gardener (already loaded: "
+        f"do not invoke it with the Skill tool) ===\n\n"
+        f"{body}\n\n"
+        f"=== end of /{name} ==="
+    )
+    return prompt[: match.start()] + block + prompt[match.end():]
 
 
 def step6_unreachable() -> bool:

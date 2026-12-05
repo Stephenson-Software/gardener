@@ -51,6 +51,13 @@ the budget — a number recorded on every run, aggregated per repo, and
 until now displayed nowhere. It appears per run in Recent runs, per repo
 in the garden table and detail card, and per night in the history panel.
 
+Token usage is shown the same way where a run reported it: under each
+run's cost in Recent runs (`tokens`, counted as input + output + cache
+writes; `cache_read_tokens` is in the payload too), summed in the session
+heading (`session_tokens`), and under each day's cost in the history panel
+(`tokens`). A run or day with none recorded shows nothing extra. See
+[HARNESSES.md's "Token accounting"](HARNESSES.md#token-accounting).
+
 The **Recent runs** table further down keeps the row window — "the last 40
 runs" is exactly what that table claims to be, so no rescoping is owed
 there. It does now name that window (`last 40 · Aug 12 – Aug 15`) and rule
