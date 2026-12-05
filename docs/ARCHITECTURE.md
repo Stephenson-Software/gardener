@@ -21,6 +21,10 @@ gardener/
                        tend_mode_spec() for every mode, including tend's
                        per-invocation merge gate), or a configured `command`
                        harness via run_agent (see docs/HARNESSES.md)
+    endpoint.py      — AnthropicEndpoint: the child environment that points
+                       `claude` at an Anthropic-compatible endpoint (base URL,
+                       key read from a named env var, model ids, context
+                       window), used by routing's `anthropic-endpoint` kind
     dev_loop.py      — resolves/derives a target repo's <slug>-dev-loop skill,
                        builds the create-dev-loop and tend prompts (including
                        the headless-safety preamble)

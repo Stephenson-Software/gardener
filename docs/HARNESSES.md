@@ -11,6 +11,7 @@ on hardware that can serve a capable model.
 |---|---|---|---|
 | `claude-code` (default) | nothing set, or `GARDENER_HARNESS=claude-code` | `claude -p` with the mode's `--tools`/`--permission-mode`/`--allowedTools` | Structural, by Claude Code itself. See [SAFETY.md](SAFETY.md) |
 | `command` | `GARDENER_HARNESS=command` + `GARDENER_HARNESS_COMMAND` | your command, in the target clone | Report mode is checked after the run. Every other mode is refused unless you opt in (see below) |
+| `anthropic-endpoint` | a [routing file](#provider-routing) provider with `"harness": "anthropic-endpoint"` | `claude -p`, exactly as `claude-code`, pointed at any Anthropic-compatible endpoint through its environment | The same as `claude-code`: it *is* Claude Code. See [Pick your provider](#pick-your-provider) |
 
 ## Configuration
 
@@ -142,8 +143,10 @@ Optional, and off unless a routing file exists. Design and evidence:
 goes to the cheapest **provider** trusted with that mode at that repo's
 size, and **escalates** to the next one when it fails. A provider is a
 harness plus what it points at: Claude Code on the subscription, Claude
-Code through a wrapper such as `claude-local` that points it at a
-self-hosted model, a `command` harness, a metered API.
+Code pointed at any Anthropic-compatible endpoint (a metered API key, a
+self-hosted model server, a translating proxy; see
+[Pick your provider](#pick-your-provider)), Claude Code through a wrapper
+script, a `command` harness.
 
 The routing file is `routing.json` in the state directory
 (`~/.local/state/gardener/`, or under `$GARDENER_STATE_DIR`), or wherever
@@ -172,11 +175,11 @@ The routing file is `routing.json` in the state directory
 
 | Key | Meaning |
 |---|---|
-| `providers.<name>.harness` | `claude-code` (default) or `command`; `claude_bin`, `command` and `model` are the same as `GARDENER_CLAUDE_BIN`, `GARDENER_HARNESS_COMMAND` and `GARDENER_HARNESS_MODEL` for this provider. A provider with no `model` passes none (an explicit `--model` still wins). A key the provider's harness doesn't take (`claude_bin` on a `command` provider, a typo) is rejected |
+| `providers.<name>.harness` | `claude-code` (default), `command` or `anthropic-endpoint` (its keys are in [Pick your provider](#pick-your-provider)); `claude_bin`, `command` and `model` are the same as `GARDENER_CLAUDE_BIN`, `GARDENER_HARNESS_COMMAND` and `GARDENER_HARNESS_MODEL` for this provider. A provider with no `model` passes none (an explicit `--model` still wins). A key the provider's harness doesn't take (`claude_bin` on a `command` provider, a typo) is rejected |
 | `cost` | `free`, `subscription` (default) or `metered`; anything else is rejected. A `free` provider's runs are recorded with no cost (below) |
 | `local` | Runs on hardware you control. A `local_only` repo only ever goes to these |
 | `concurrency` | Most simultaneous runs this provider gets from one gardener process (default 1) |
-| `context_tokens` | Its context window. It's skipped for a repo whose estimated size is over `context_multiple` (default 8) times this |
+| `context_tokens` | Its context window (default 200000). It's skipped for a repo whose estimated size is over `context_multiple` (default 8) times this. An `anthropic-endpoint` provider also hands it to Claude Code as `CLAUDE_CODE_MAX_CONTEXT_TOKENS` |
 | `modes` | Modes it's trusted with (`*` for all). Set from evidence, such as a capability eval run against the provider |
 | `max_tier` | Largest repo tier it's trusted with: `S`, `M` or `L` (default) |
 | `health_url` | Optional. Probed before each run (3 s). Unreachable, `{"ok": false}` or `{"paused": true}` skips it |
@@ -225,13 +228,125 @@ when `GARDENER_HARNESS_ALLOW_UNSCOPED` lists them, and otherwise is skipped
 for those modes (the readiness check), whichever harness
 `GARDENER_HARNESS` names. A routing file that carries anything that looks
 like a credential (`api_key`, `token`, `secret`, ...) is rejected; keys stay
-in the wrapper's own environment. An invalid routing file fails the run
+in the environment, and an `anthropic-endpoint` provider names the variable
+that holds its key (`api_key_env`). An invalid routing file fails the run
 (and stops `overnight` before its batch), never silently turns routing off.
 With routing on, `overnight`'s pre-flight checks that at least one provider
 trusted with `tend` can run here, instead of checking `GARDENER_HARNESS`.
 
 `gardener route --repo owner/name [--mode report]` explains a decision
 without dispatching anything (see [USAGE.md](USAGE.md#provider-routing)).
+
+## Pick your provider
+
+An `anthropic-endpoint` provider runs Claude Code against anything that
+serves the Anthropic Messages API, with no wrapper script: gardener starts
+`claude` with the endpoint's settings in its environment. Everything else is
+the `claude-code` harness unchanged (the same argv, `MODE_SPECS`, tool
+scoping and `bypassPermissions` check), so it may be trusted with write
+modes like any Claude Code provider. Whether the model behind it is good
+enough for them is a separate question: set `modes` and `max_tier` from
+evidence.
+
+| Key | Meaning |
+|---|---|
+| `base_url` | Required. The endpoint's root, `http://` or `https://`. Claude Code adds `/v1/messages` itself, so a URL ending in `/v1` is rejected, as is one carrying credentials, a query or a fragment |
+| `api_key_env` | Required. The **name** of the environment variable holding the key, never the key itself. A routing file holds no secrets |
+| `auth_header` | `x-api-key` (default; Claude Code's `ANTHROPIC_API_KEY`), which the Anthropic API expects, or `bearer` (`Authorization: Bearer`, Claude Code's `ANTHROPIC_AUTH_TOKEN`), which many proxies expect |
+| `model` | The model id to request. Passed as `--model` and as every Claude Code model-alias variable (`ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`/`_SONNET_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`), so no request asks the endpoint for a Claude model it doesn't serve. Unset leaves Claude Code's defaults, which only suit the Anthropic API |
+| `small_model` | Optional model for Claude Code's background requests (`ANTHROPIC_DEFAULT_HAIKU_MODEL`). Defaults to `model` |
+| `claude_bin` | Optional, as for `claude-code` |
+
+The provider's `context_tokens` becomes `CLAUDE_CODE_MAX_CONTEXT_TOKENS`,
+which Claude Code uses as the window of a model id it doesn't recognise
+(every self-hosted one); without it, Claude Code guesses and compacts at the
+wrong time. Set it to the context the server actually serves.
+
+**How the environment is built.** For each run gardener starts from its own
+environment, drops every inherited `ANTHROPIC_*` variable and every other
+setting that selects credentials, a cloud provider or a model
+(`CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR`,
+`CLAUDE_CODE_USE_BEDROCK`/`_VERTEX`/`_FOUNDRY`, `CLAUDE_CODE_SUBAGENT_MODEL`,
+`CLAUDE_CODE_MAX_CONTEXT_TOKENS`), then sets `ANTHROPIC_BASE_URL`, the key,
+the model variables and the context window. Other settings, such as
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` for a provider that should make
+no other calls, pass through from gardener's environment.
+
+**The subscription login is never used in its place.** Without a key,
+Claude Code would fall back to your Claude subscription and send that login
+to the configured URL. So a provider whose key variable is unset or empty is
+skipped by the readiness check (`skipped gpu: $GPU_KEY is not set ...`), and
+a run is refused rather than started without one. The key is read when
+`claude` starts and goes only into its environment: never into argv, a run
+record, the hub, an alert or an error message, which name the variable
+instead.
+
+**A rejected key fails fast.** When the endpoint refuses the key (HTTP 401),
+the run ends at once as `blocked`, with a reason that names the variable
+(`failed to authenticate to the endpoint http://gpu-host:8080: it rejected
+the key in $GPU_KEY ...`). It skips the subscription's auth retries (30, 120
+and 300 s apart): those wait out an OAuth token refresh, and a wait never
+fixes a wrong key. With routing, `blocked` is in the default `escalate_on`,
+so the job moves straight to the next provider; with no provider left,
+`overnight` stops its batch without advancing the resume cursor, as for any
+device-wide failure, instead of failing every repo with its own alert.
+Claude Code also retries failed requests itself, a 401 included (ten times,
+about three minutes, by default), so gardener starts it with
+`CLAUDE_CODE_MAX_RETRIES=2` for an endpoint run: a wrong key costs a few
+seconds and a brief blip is still retried. Set `CLAUDE_CODE_MAX_RETRIES` in
+gardener's environment to choose another count.
+
+Escalation, health probes, concurrency and cost work as for any provider.
+`health_url` is optional; `llama-server`'s `/health` already answers the
+[health contract](#provider-routing) (2xx when a model is loaded).
+
+### The Anthropic API (metered)
+
+```json
+"claude-api": {"harness": "anthropic-endpoint", "base_url": "https://api.anthropic.com",
+               "api_key_env": "ANTHROPIC_API_KEY_GARDENER", "cost": "metered",
+               "concurrency": 2, "modes": ["*"]}
+```
+
+With no `model`, Claude Code picks its usual default and knows its window.
+Its reported cost is a real price here, so keep `cost: "metered"` (not
+`free`) and the run records keep it.
+
+### A self-hosted model with llama.cpp's `llama-server`
+
+`llama-server` serves the Anthropic Messages API (`/v1/messages`) itself.
+Start it with a key (`--api-key "$GPU_KEY"`) and a context at least as large
+as `context_tokens` (`-c 65536`), then:
+
+```json
+"gpu": {"harness": "anthropic-endpoint", "base_url": "http://gpu-host:8080",
+        "api_key_env": "GPU_KEY", "auth_header": "bearer", "model": "local-coder",
+        "cost": "free", "local": true, "concurrency": 1, "context_tokens": 65536,
+        "modes": ["report"], "max_tier": "M", "health_url": "http://gpu-host:8080/health"}
+```
+
+`model` only labels the requests for a single-model server; with several
+models behind it (a router), it picks one. Even a server without
+`--api-key` needs `api_key_env` to name a set variable (any value), so that
+a missing key can never mean "use the subscription".
+
+### An OpenAI-only backend through a translating proxy (LiteLLM)
+
+A backend that only speaks the OpenAI chat API (vLLM, Ollama's OpenAI
+route, a hosted service) can sit behind a proxy that translates the
+Anthropic Messages API, such as [LiteLLM](https://docs.litellm.ai/)'s proxy
+server. Map a model name to the backend in the proxy's config, start it
+with a master key, and point the provider at the proxy:
+
+```json
+"proxy": {"harness": "anthropic-endpoint", "base_url": "http://gpu-host:4000",
+          "api_key_env": "LITELLM_KEY", "auth_header": "bearer", "model": "local-coder",
+          "cost": "free", "local": true, "context_tokens": 32768, "modes": ["report"]}
+```
+
+How well Claude Code's tool calls survive the translation depends on the
+proxy and the model; check a provider with a report run (`gardener align`)
+before trusting it with more.
 
 ## Recipes
 

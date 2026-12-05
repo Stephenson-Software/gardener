@@ -24,4 +24,4 @@ class CommandKind:
 
     def harness_config(self, provider: Provider, base: HarnessConfig) -> HarnessConfig:
         return dataclasses.replace(base, harness=Harness.COMMAND, command=tuple(provider.settings["command"]),
-                                   claude_bin=CLAUDE_BIN, model=provider.settings.get("model"))
+                                   claude_bin=CLAUDE_BIN, model=provider.settings.get("model"), endpoint=None)

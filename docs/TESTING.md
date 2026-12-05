@@ -40,7 +40,26 @@ with no candidates. Each production adapter is checked against its port
 directories, `routing.json` including a missing file meaning routing is
 off, stderr lines). Architecture tests fail if `model`, `core` or `ports`
 import `adapters`/`service`, or if a port or adapter file holds more than
-one class. It never touches the network or invokes `claude`.
+one class. It never touches the network or invokes `claude`. It also
+parses and rejects `anthropic-endpoint` providers (missing `base_url` or
+`api_key_env`, a `/v1` or credential-carrying URL, a pasted key in
+`api_key_env`, an unknown `auth_header`) and checks that the kind builds a
+Claude Code `HarnessConfig` that keeps the operator's settings, and that
+the other kinds never carry an endpoint over.
+
+`tests/test_endpoint.py` covers `gardener/endpoint.py`: the environment
+Claude Code is started with for an endpoint (base URL, the key under
+`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` only, every model-alias
+variable, `CLAUDE_CODE_MAX_CONTEXT_TOKENS`), every inherited `ANTHROPIC_*`
+and other credential or backend selector dropped, a missing or blank key
+refused rather than falling back to the subscription, Claude Code's own
+retries capped at `CLAUDE_CODE_MAX_RETRIES=2` unless the operator set it, URL
+and variable-name validation, and that the key never appears in a repr,
+description or error. A rejected key (Claude Code's verbatim wording for each
+`auth_header`, recorded against a localhost stub answering 401) ends
+`run_claude` after one spawn with no sleep, `blocked`, and a reason naming
+the variable; the subscription still retries the same failure with its
+backoff, and an ordinary endpoint failure is left as it was.
 
 `tests/test_routing_wiring.py` covers routing wired into gardener, with
 `_run_in_process_group` (or `run_agent`/`run_claude`) mocked and the health
@@ -54,6 +73,14 @@ without dispatching; write modes keep their `ModeSpec`; a `command`
 provider gets `tend` only through the operator's
 `GARDENER_HARNESS_ALLOW_UNSCOPED`; an invalid routing file is a
 `DispatchError`; credential-looking keys are rejected.
+An `anthropic-endpoint` provider reaches `_run_in_process_group` with the
+same argv as Claude Code (its `--model`, the mode's permission mode) and the
+endpoint only in `env`, with ambient tokens dropped; with its key variable
+unset it is skipped by readiness (no spawn, no health probe) and the run
+goes to the next provider; exit 75 escalates as for any provider;
+`check_harness_ready` names the variable, not the key; a key that
+disappears before spawn fails without spawning; and a rejected key (401)
+escalates to the next provider as `gpu:blocked` with no backoff sleep.
 `check_routing_ready` passes when one trusted provider can run and names
 each one otherwise. Concurrency: a `concurrency: 1` provider holds the
 second of two threads at its slot until the first finishes, two slots let

@@ -38,6 +38,8 @@ CONFIG = {
     },
 }
 PACKAGE = Path(routing.__file__).parent
+ENDPOINT = {"harness": "anthropic-endpoint", "base_url": "http://gpu-host:8080", "api_key_env": "GPU_KEY",
+            "model": "local-coder", "cost": "free", "local": True, "context_tokens": 32768}
 
 
 def parse(raw=CONFIG):
@@ -143,11 +145,28 @@ class ConfigTests(unittest.TestCase):
             {"providers": {"a": {}}, "repos": {"o/r": {"providers": ["zzz"]}}},
             {"providers": {"a": {}}, "escalate_on": ["sometimes"]},
             {"providers": {"a": {}}, "tier_tokens": {"S": 500, "M": 100}},
+            {"providers": {"a": {"harness": "anthropic-endpoint", "api_key_env": "K"}}},          # no base_url
+            {"providers": {"a": {"harness": "anthropic-endpoint", "base_url": "http://h"}}},      # no api_key_env
+            {"providers": {"a": dict(ENDPOINT, base_url="http://h:8080/v1")}},
+            {"providers": {"a": dict(ENDPOINT, base_url="http://u:p@h")}},
+            {"providers": {"a": dict(ENDPOINT, api_key_env="sk-ant-api03-pasted")}},
+            {"providers": {"a": dict(ENDPOINT, auth_header="basic")}},
+            {"providers": {"a": dict(ENDPOINT, small_model="")}},
+            {"providers": {"a": dict(ENDPOINT, command=["x"])}},                                # not its key
+            {"providers": {"a": dict(ENDPOINT, api_key="sk-ant-api03-pasted")}},                # a secret
         ]
         for raw in bad:
             with self.subTest(raw=raw):
                 with self.assertRaises(RoutingError):
                     parse(raw)
+
+    def test_parse_anthropic_endpoint_provider(self):
+        c = parse({"providers": {"gpu": ENDPOINT}, "rules": [{"providers": ["gpu"]}]})
+        p = c.providers["gpu"]
+        self.assertEqual((p.kind, p.model, p.context_tokens), ("anthropic-endpoint", "local-coder", 32768))
+        self.assertEqual(p.modes, frozenset(Mode))      # it is Claude Code: write modes may be trusted to it
+        self.assertIn("1. gpu (anthropic-endpoint, local-coder; free, local)",
+                      routing.route(c, Mode.TEND, "o/r", profile(1)).explain())
 
     def test_routing_file_cannot_widen_command_harness_scope(self):
         raw = {"providers": {"a": {"harness": "command", "command": ["x"], "unscoped_modes": ["tend"]}}}
@@ -339,6 +358,7 @@ class AdapterContractTests(unittest.TestCase):
         pairs = [
             (routing.ClaudeCodeKind(), ports.ProviderKind),
             (routing.CommandKind(), ports.ProviderKind),
+            (routing.AnthropicEndpointKind(), ports.ProviderKind),
             (routing.HttpHealthProbe(), ports.HealthProbe),
             (routing.AssumeHealthy(), ports.HealthProbe),
             (routing.DispatchReadiness(HarnessConfig()), ports.Readiness),
@@ -364,6 +384,22 @@ class AdapterContractTests(unittest.TestCase):
         self.assertEqual((hc.harness, hc.command, hc.claude_bin), (Harness.COMMAND, ("orket-extension", "gardener"),
                                                                    CLAUDE_BIN))
         self.assertEqual(hc.unscoped_modes, frozenset())
+
+    def test_endpoint_kind_is_claude_code_with_an_endpoint(self):
+        base = HarnessConfig(unscoped_modes=frozenset({Mode.TEND}), tend_timeout=77)
+        provider = parse({"providers": {"gpu": dict(ENDPOINT, small_model="local-small", auth_header="bearer")}}
+                         ).providers["gpu"]
+        hc = routing.AnthropicEndpointKind().harness_config(provider, base)
+        self.assertEqual((hc.harness, hc.command, hc.claude_bin, hc.model),
+                         (Harness.CLAUDE_CODE, (), CLAUDE_BIN, "local-coder"))
+        self.assertEqual((hc.tend_timeout, hc.unscoped_modes), (77, frozenset({Mode.TEND})))
+        ep = hc.endpoint
+        self.assertEqual((ep.base_url, ep.api_key_env, ep.auth_header, ep.model, ep.small_model, ep.context_tokens),
+                         ("http://gpu-host:8080", "GPU_KEY", "bearer", "local-coder", "local-small", 32768))
+        # The other kinds never carry an endpoint over from the base config.
+        sub = parse().providers["claude-sub"]
+        self.assertIsNone(routing.ClaudeCodeKind().harness_config(sub, hc).endpoint)
+        self.assertIsNone(routing.CommandKind().harness_config(parse().providers["orket"], hc).endpoint)
 
     def test_http_health_contract(self):
         provider = parse().providers["local-gpu"]

@@ -71,7 +71,11 @@ it*. See [Usage](#usage) below for the full command set.
   name instead, such as a local-model runtime like Orket on hardware that
   can serve a capable model. Report mode works out of the box; write modes
   need an explicit opt-in, because gardener can't enforce its tool scoping
-  on a program it doesn't control. See [docs/HARNESSES.md](docs/HARNESSES.md).
+  on a program it doesn't control. Claude Code itself can also be pointed
+  at any Anthropic-compatible endpoint (a metered API key, a self-hosted
+  `llama-server`, a translating proxy) with an `anthropic-endpoint`
+  provider in a routing file, no wrapper script needed. See
+  [docs/HARNESSES.md](docs/HARNESSES.md#pick-your-provider).
 - **`gardener update`**: fast-forwards gardener's own checkout to `origin`
   — `gardener overnight` does this automatically before each run (opt out
   with `--no-self-update`), so a box running it unattended stays current

@@ -11,8 +11,8 @@ Laid out as ports and adapters:
   `Readiness`, `RepoProfiler`, `RoutingSource`, `ConcurrencyLimiter`, `AgentRunner`,
   `RoutingObserver`); `ports/__init__.py` has the diagram.
 - `core.py`: the policy (`parse_config`, `route`, `run_with_escalation`). Pure.
-- `adapters/`: one file per production implementation (the `claude-code` and `command`
-  kinds, the HTTP health contract, the filesystem profiler, `routing.json`, per-provider
+- `adapters/`: one file per production implementation (the `claude-code`, `command` and
+  `anthropic-endpoint` kinds, the HTTP health contract, the filesystem profiler, `routing.json`, per-provider
   slots, stderr logging). `DispatchReadiness` and `DispatchRunner` only adapt
   `dispatch.check_harness_ready` and `dispatch.run_agent`: gardener's harness choice and
   safety checks stay in `dispatch.py`.
@@ -45,7 +45,7 @@ default `~/.local/state/gardener/`), or wherever `GARDENER_ROUTING` points:
     }
 """
 from gardener.routing.adapters import (
-    DEFAULT_KINDS, PROVIDER_SLOTS, ROUTING_ENV, AssumeHealthy, ClaudeCodeKind, CommandKind, DispatchReadiness,
+    DEFAULT_KINDS, PROVIDER_SLOTS, ROUTING_ENV, AnthropicEndpointKind, AssumeHealthy, ClaudeCodeKind, CommandKind, DispatchReadiness,
     DispatchRunner, FilesystemProfiler, HttpHealthProbe, JsonFileSource, NullObserver, SemaphoreLimiter,
     StderrObserver, default_routing_path,
 )
@@ -57,7 +57,7 @@ from gardener.routing.service import RoutingService
 
 __all__ = [
     "DEFAULT_KINDS", "PROVIDER_SLOTS", "ROUTING_ENV", "TIERS", "EX_TEMPFAIL",
-    "AssumeHealthy", "ClaudeCodeKind", "CommandKind", "DispatchReadiness", "DispatchRunner",
+    "AnthropicEndpointKind", "AssumeHealthy", "ClaudeCodeKind", "CommandKind", "DispatchReadiness", "DispatchRunner",
     "FilesystemProfiler", "HttpHealthProbe", "JsonFileSource", "NullObserver", "SemaphoreLimiter", "StderrObserver",
     "Decision", "Health", "Provider", "RepoProfile", "RoutingConfig", "RoutingError", "Rule", "RoutingService",
     "default_routing_path", "escalation_trigger", "load_routing", "parse_config", "route", "run_with_escalation",
