@@ -2512,6 +2512,64 @@ def cmd_route(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eval(args: argparse.Namespace) -> int:
+    """`gardener eval <provider>` — run `provider_eval`'s graded tasks against one routing
+    provider and write the evidence file. Refuses a provider that costs anything (a
+    subscription's quota or a metered bill) without `--spend-quota`, and never writes
+    `routing.json`: it prints what the evidence supports and the operator decides."""
+    from gardener import __version__, provider_eval
+    from gardener.routing import DispatchRunner
+
+    try:
+        routing = load_routing(args.routing_file)
+    except DispatchError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    if routing is None:
+        where = args.routing_file or default_routing_path()
+        print(f"error: no routing file at {where}; `gardener eval` evaluates a provider named in one "
+              "(see docs/EVAL.md)", file=sys.stderr)
+        return 2
+    provider = routing.providers.get(args.provider)
+    if provider is None:
+        print(f"error: no provider {args.provider!r} in the routing file (it has: "
+              f"{', '.join(sorted(routing.providers))})", file=sys.stderr)
+        return 2
+    if provider.cost != "free" and not args.spend_quota:
+        print(f"error: {provider.name} is a {provider.cost} provider, and an eval runs up to "
+              f"{len(provider_eval.TASKS)} real agent tasks on it. Re-run with --spend-quota to spend "
+              "that.", file=sys.stderr)
+        return 2
+    if args.keep is not None and args.keep.exists() and any(args.keep.iterdir()):
+        print(f"error: --keep directory {args.keep} is not empty", file=sys.stderr)
+        return 2
+    try:
+        base = dispatch_routing_base(load_harness_config())
+    except DispatchError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    service = RoutingService(provider_eval.eval_config(routing, provider))
+    if args.no_health:
+        service.health = AssumeHealthy()
+    readiness = DispatchReadiness(base, service.kinds)
+    print(f"eval {provider.name} ({provider.kind}{', ' + provider.model if provider.model else ''}; "
+          f"{provider.cost}), gardener {__version__}")
+
+    def progress(outcome):
+        for line in provider_eval.describe_task(outcome):
+            print(line, flush=True)
+
+    evidence = provider_eval.run_eval(provider, service, DispatchRunner(), base, readiness,
+                                      keep_dir=args.keep, progress=progress)
+    path = provider_eval.write_evidence(evidence, state.default_state_dir())
+    print(f"evidence: {path}")
+    if args.keep is not None:
+        print(f"sandboxes kept under {args.keep}")
+    for line in provider_eval.suggestion_lines(evidence):
+        print(line)
+    return 0 if evidence.complete else 1
+
+
 def cmd_hub_serve(args: argparse.Namespace) -> int:
     data_dir = args.data_dir or state.default_state_dir() / "hub"
     return hub.serve(host=args.host, port=args.port, data_dir=data_dir)
@@ -3211,6 +3269,26 @@ def build_parser() -> argparse.ArgumentParser:
     route_parser.add_argument("--routing-file", type=Path, default=None, help=argparse.SUPPRESS)
     route_parser.set_defaults(func=cmd_route)
 
+    eval_parser = sub.add_parser(
+        "eval",
+        help="Run a small graded capability eval against one routing provider and print the "
+             "modes/max_tier its evidence supports (never edits routing.json; see docs/EVAL.md)",
+    )
+    eval_parser.add_argument("provider", help="A provider name from the routing file")
+    eval_parser.add_argument(
+        "--spend-quota", action="store_true",
+        help="Required for a subscription or metered provider: the eval spends real quota or money",
+    )
+    eval_parser.add_argument(
+        "--keep", type=Path, default=None, metavar="DIR",
+        help="Leave each task's sandbox repo under DIR (must be empty or absent) for inspection",
+    )
+    eval_parser.add_argument(
+        "--no-health", action="store_true", help="Don't probe the provider's health URL first",
+    )
+    eval_parser.add_argument("--routing-file", type=Path, default=None, help=argparse.SUPPRESS)
+    eval_parser.set_defaults(func=cmd_eval, log_name="eval")
+
     hub_parser = sub.add_parser(
         "hub",
         help="Share run history across devices through a hub (optional; see docs/HUB.md)",
@@ -3323,7 +3401,10 @@ def _session_target(args: argparse.Namespace) -> str:
     """What a session is pointed at, for `gardener ps`' TARGET column: the
     `--repo` an `align`/`tend` was given, or `garden` for an `overnight`
     run, whose target is the whole opt-in list rather than one repo. A
-    `score --repo` is repeatable, so its list is joined."""
+    `score --repo` is repeatable, so its list is joined, and an `eval` is
+    pointed at a provider, shown as `eval:<provider>`."""
+    if getattr(args, "command", None) == "eval":
+        return f"eval:{args.provider}"
     repo = getattr(args, "repo", None)
     if isinstance(repo, list):
         repo = ",".join(repo)

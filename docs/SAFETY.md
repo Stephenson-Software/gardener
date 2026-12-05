@@ -68,6 +68,11 @@ same `run_agent` path and `MODE_SPECS`. An `anthropic-endpoint` provider
 is Claude Code with the same argv, so everything above applies to it
 unchanged; only its environment points it at another endpoint.
 
+`gardener eval` ([EVAL.md](EVAL.md)) dispatches its edit tasks as `tend`
+with `EVAL_EDIT_SPEC`, defined beside `MODE_SPECS` in `dispatch.py`: a
+strict subset of `tend`'s tools with no `gh` and no Skill, run in a
+throwaway local repo with no remote. A test asserts the subset.
+
 ## `tend` mode, and the headless "ask the user" problem
 
 Every `<slug>-dev-loop` skill `tend` might dispatch is written to *stop and
