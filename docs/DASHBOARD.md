@@ -104,8 +104,8 @@ several nights whenever the garden is bigger than one budget window (see
 
 The cycle bar has to name which cursor it read, because the cursor file holds
 two keys and only the running strategy says which one is the cycle position:
-`next_index` for `round-robin`, the `attempted` name list for `issue-count`
-and `random` (the default). The payload previously carried `next_index`
+`next_index` for `round-robin`, the `attempted` name list for every other
+strategy (`issue-count`, `parpt`, and `random`, the default). The payload previously carried `next_index`
 alone, under the strategy-neutral name `overnight_next_index` — so under the
 default strategy an API consumer read `0` all night and would reasonably take
 it for "cycle just started". It is now `overnight_cycle`
