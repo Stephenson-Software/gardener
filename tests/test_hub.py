@@ -28,6 +28,12 @@ from gardener import cli, dev_loop, hub, state
 DEVICE_TOKEN = "box-token-for-tests"
 PHONE_TOKEN = "phone-token-for-tests"
 OPERATOR = "operator:correct horse"
+#: Client timeout for requests to the loopback hubs here. The production
+#: 5 s (`hub.REQUEST_TIMEOUT_SECONDS`) is for a hub across a network; a
+#: loopback hub on a box loaded by a full parallel test run was starved
+#: past it, and `hub sync` failed with "timed out" (about half the runs
+#: under load). Nothing here depends on a request timing out.
+LOOPBACK_TIMEOUT_SECONDS = 60.0
 
 
 def _env(**extra):
@@ -66,7 +72,7 @@ class _HubFixture:
         return self.data_dir / "gardener.sqlite3"
 
     def request(self, method, path, headers=None, body=None):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=LOOPBACK_TIMEOUT_SECONDS)
         try:
             conn.request(method, path, body=body, headers=headers or {})
             resp = conn.getresponse()
@@ -100,6 +106,9 @@ class _HubTestCase(unittest.TestCase):
     hub_env = None
 
     def setUp(self):
+        timeout = patch.object(hub, "REQUEST_TIMEOUT_SECONDS", LOOPBACK_TIMEOUT_SECONDS)
+        timeout.start()
+        self.addCleanup(timeout.stop)
         self.hub = _HubFixture(self.hub_env or _env())
         self.addCleanup(self.hub.close)
         self._tmp = tempfile.TemporaryDirectory()
@@ -126,6 +135,27 @@ class _HubTestCase(unittest.TestCase):
             return conn.execute(
                 "SELECT run_uuid, device, repo, timestamp FROM runs ORDER BY timestamp"
             ).fetchall()
+
+
+class TestRequestTimeout(unittest.TestCase):
+    """`_request` reads `REQUEST_TIMEOUT_SECONDS` when it is called, so the
+    loopback tests above can raise it without touching production's 5 s."""
+
+    def _timeout_used(self, **kw):
+        with patch("gardener.hub.urllib.request.urlopen", side_effect=OSError("stop")) as urlopen:
+            with self.assertRaises(hub.HubError):
+                hub._request(hub.HubConfig("http://127.0.0.1:9", "t"), "GET", "/x", **kw)
+        return urlopen.call_args.kwargs["timeout"]
+
+    def test_the_production_default_is_five_seconds(self):
+        self.assertEqual(self._timeout_used(), 5.0)
+
+    def test_the_module_value_is_read_at_call_time(self):
+        with patch.object(hub, "REQUEST_TIMEOUT_SECONDS", 42.0):
+            self.assertEqual(self._timeout_used(), 42.0)
+
+    def test_an_explicit_timeout_wins(self):
+        self.assertEqual(self._timeout_used(timeout=1.5), 1.5)
 
 
 class TestLoadConfig(unittest.TestCase):
