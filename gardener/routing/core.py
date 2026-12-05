@@ -48,8 +48,44 @@ def _refuse_credentials(raw, where: str) -> None:
             _refuse_credentials(item, where)
 
 
+def _object(raw, where: str, default=None) -> dict:
+    """`raw` if it is a JSON object (or absent: `default`, else `{}`)."""
+    if raw is None:
+        return {} if default is None else default
+    if not isinstance(raw, dict):
+        raise RoutingError(f"{where} must be a JSON object")
+    return raw
+
+
+def _strings(raw, where: str, default=()) -> list:
+    """A JSON list of strings. A bare string is refused rather than split into
+    letters, which turned `"modes": "tend"` into four unknown modes."""
+    if raw is None:
+        return list(default)
+    if not isinstance(raw, list) or not all(isinstance(v, str) for v in raw):
+        raise RoutingError(f"{where} must be a list of strings, e.g. [\"...\"]")
+    return raw
+
+
+def _flag(raw: dict, key: str, where: str) -> bool:
+    """A true/false key. Anything else is refused: `bool("false")` is True, so
+    `"local": "false"` made a cloud provider eligible for a `local_only` repo."""
+    value = raw.get(key, False)
+    if not isinstance(value, bool):
+        raise RoutingError(f"{where}: {key} must be true or false, got {value!r}")
+    return value
+
+
+def _whole(raw: dict, key: str, default: int, where: str) -> int:
+    """A positive whole number (a JSON bool is not one)."""
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise RoutingError(f"{where}: {key} must be a positive whole number, got {value!r}")
+    return value
+
+
 def _modes(raw, where: str) -> frozenset:
-    values = set(raw or [])
+    values = set(_strings(raw, f"{where}: modes"))
     known = {m.value for m in Mode} | {"*"}
     bad = values - known
     if bad:
@@ -102,11 +138,14 @@ def _parse_provider(name: str, raw: dict, kinds: Mapping[str, ProviderKind]) -> 
     modes = _modes(raw.get("modes", [m.value for m in Mode]), where)
     if "*" in modes:
         modes = frozenset(m.value for m in Mode)
+    health_url = raw.get("health_url")
+    if health_url is not None and not (isinstance(health_url, str) and health_url):
+        raise RoutingError(f"{where}: health_url must be a URL string")
     return Provider(
         name=name, kind=kind_name, settings=MappingProxyType(dict(settings)), cost=cost,
-        local=bool(raw.get("local", False)), concurrency=int(raw.get("concurrency", 1)),
-        context_tokens=int(raw.get("context_tokens", 200_000)),
-        modes=frozenset(Mode(m) for m in modes), max_tier=max_tier, health_url=raw.get("health_url"),
+        local=_flag(raw, "local", where), concurrency=_whole(raw, "concurrency", 1, where),
+        context_tokens=_whole(raw, "context_tokens", 200_000, where),
+        modes=frozenset(Mode(m) for m in modes), max_tier=max_tier, health_url=health_url,
         budget=_budget(raw.get("budget"), where),
     )
 
@@ -116,38 +155,56 @@ def parse_config(raw: dict, kinds: Mapping[str, ProviderKind]) -> RoutingConfig:
     if not isinstance(raw, dict):
         raise RoutingError("routing file must be a JSON object")
     _refuse_credentials(raw, "routing file")
-    providers = {name: _parse_provider(name, p, kinds) for name, p in (raw.get("providers") or {}).items()}
+    providers = {name: _parse_provider(name, p, kinds)
+                 for name, p in _object(raw.get("providers"), "providers").items()}
     if not providers:
         raise RoutingError("routing file defines no providers")
 
     def known(names, where):
+        names = _strings(names, f"{where}: providers")
         missing = [n for n in names if n not in providers]
         if missing:
             raise RoutingError(f"{where}: unknown provider(s) {missing}")
         return tuple(names)
 
     rules = []
-    for i, r in enumerate(raw.get("rules") or []):
-        tiers = frozenset(r.get("tiers", ["*"]))
+    rules_raw = raw.get("rules")
+    if rules_raw is not None and not isinstance(rules_raw, list):
+        raise RoutingError("rules must be a list of rule objects")
+    for i, r in enumerate(rules_raw or []):
+        r = _object(r, f"rule {i}")
+        tiers = frozenset(_strings(r.get("tiers"), f"rule {i}: tiers", default=["*"]))
         if tiers - set(TIERS) - {"*"}:
             raise RoutingError(f"rule {i}: tiers must be from {TIERS} or '*'")
         rules.append(Rule(modes=_modes(r.get("modes", ["*"]), f"rule {i}"), tiers=tiers,
                           providers=known(r.get("providers") or [], f"rule {i}")))
     repos = {}
-    for slug, o in (raw.get("repos") or {}).items():
+    for slug, o in _object(raw.get("repos"), "repos").items():
+        o = _object(o, f"repo {slug}")
+        if "local_only" in o:
+            _flag(o, "local_only", f"repo {slug}")
         if "tier" in o and o["tier"] not in TIERS:
             raise RoutingError(f"repo {slug}: tier must be one of {TIERS}")
         if "providers" in o:
             known(o["providers"], f"repo {slug}")
         repos[slug] = dict(o)
-    tier_tokens = dict(DEFAULT_TIER_TOKENS, **(raw.get("tier_tokens") or {}))
+    tier_raw = _object(raw.get("tier_tokens"), "tier_tokens")
+    unknown_tiers = set(tier_raw) - set(DEFAULT_TIER_TOKENS)
+    if unknown_tiers:
+        raise RoutingError(f"tier_tokens: unknown tier(s) {sorted(unknown_tiers)} "
+                           f"(it takes {sorted(DEFAULT_TIER_TOKENS)})")
+    tier_tokens = {t: _whole(tier_raw, t, d, "tier_tokens") for t, d in DEFAULT_TIER_TOKENS.items()}
     if not tier_tokens["S"] < tier_tokens["M"]:
         raise RoutingError("tier_tokens: S must be below M")
-    escalate_on = frozenset(raw.get("escalate_on", ESCALATE_ON_DEFAULT))
+    escalate_on = frozenset(_strings(raw.get("escalate_on"), "escalate_on", default=ESCALATE_ON_DEFAULT))
+    context_multiple = raw.get("context_multiple", DEFAULT_CONTEXT_MULTIPLE)
+    if isinstance(context_multiple, bool) or not isinstance(context_multiple, (int, float)) \
+            or not 0 < context_multiple < float("inf"):
+        raise RoutingError(f"context_multiple must be a positive number, got {context_multiple!r}")
     if escalate_on - ESCALATE_ON_DEFAULT:
         raise RoutingError(f"escalate_on: unknown trigger(s) {sorted(escalate_on - ESCALATE_ON_DEFAULT)}")
     return RoutingConfig(providers=providers, rules=tuple(rules), repos=repos, tier_tokens=tier_tokens,
-                         context_multiple=float(raw.get("context_multiple", DEFAULT_CONTEXT_MULTIPLE)),
+                         context_multiple=float(context_multiple),
                          escalate_on=escalate_on)
 
 
