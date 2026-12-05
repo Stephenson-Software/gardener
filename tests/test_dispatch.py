@@ -948,8 +948,13 @@ with dispatch.agent_signal_guard():
 
 _GUARD_AGENT = """
 import subprocess, sys, time
+import os
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-open({pid_dir!r} + "/child-" + sys.argv[1], "w").write(str(child.pid))
+# Written whole, then renamed into place: the test polls for these files,
+# and a plain write let it read one that existed but was still empty.
+path = {pid_dir!r} + "/child-" + sys.argv[1]
+open(path + ".tmp", "w").write(str(child.pid))
+os.replace(path + ".tmp", path)
 time.sleep(600)
 """
 
@@ -966,7 +971,7 @@ class TestAgentSignalGuard(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
 
     def tearDown(self):
-        for f in self.tmp.glob("child-*"):
+        for f in self.tmp.glob("child-[0-9]"):
             try:
                 os.kill(int(f.read_text()), 9)
             except (ProcessLookupError, ValueError):
@@ -979,14 +984,30 @@ class TestAgentSignalGuard(unittest.TestCase):
         driver = self.tmp / "driver.py"
         root = str(Path(dispatch.__file__).resolve().parents[1])
         driver.write_text(_GUARD_DRIVER.format(root=root, agent=str(agent), ignore_hup=ignore_hup))
+        stderr = (self.tmp / "driver.stderr").open("w")
+        self.addCleanup(stderr.close)
         proc = subprocess.Popen([sys.executable, str(driver)], stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and len(list(self.tmp.glob("child-*"))) < 2:
+                                stderr=stderr)
+        self.addCleanup(self._reap, proc)
+        # Generous: the agents start in about 0.1 s, but this only waits for
+        # them, so a starved box costs time here rather than a failure.
+        deadline = time.monotonic() + 120
+        while (time.monotonic() < deadline and proc.poll() is None
+               and len(list(self.tmp.glob("child-[0-9]"))) < 2):
             time.sleep(0.1)
-        children = [int(f.read_text()) for f in sorted(self.tmp.glob("child-*"))]
-        self.assertEqual(len(children), 2, "agents never started")
+        children = [int(f.read_text()) for f in sorted(self.tmp.glob("child-[0-9]"))]
+        self.assertEqual(
+            len(children), 2,
+            f"agents never started (driver exit status {proc.poll()}): "
+            f"{(self.tmp / 'driver.stderr').read_text()[-2000:]}",
+        )
         return proc, children
+
+    @staticmethod
+    def _reap(proc):
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=20)
 
     def _assert_dead(self, pids):
         deadline = time.monotonic() + 10

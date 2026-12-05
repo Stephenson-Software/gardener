@@ -906,7 +906,10 @@ script, since `claude` goes through that helper too; `TestAgentSignalGuard`
 runs two agents on worker threads, as `overnight --concurrency 2` does, and
 checks that SIGTERM, SIGINT and SIGHUP to the driver kill both agents'
 children, that an ignored SIGHUP kills nothing, and that the guard restores
-the previous handlers and does nothing off the main thread), every
+the previous handlers and does nothing off the main thread; each agent
+writes its child's pid to a temp file and renames it into place so the test
+never reads a half-written one, and a driver that dies before its agents
+start fails at once with its stderr instead of after a silent wait), every
 write mode is refused without `GARDENER_HARNESS_ALLOW_UNSCOPED` (and the
 opt-in is per mode), a harness's own `"blocked": true` stops a batch, `tend`'s
 `merge_allowed` follows `tend_mode_spec()`, `bypassPermissions` is refused
