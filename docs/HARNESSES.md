@@ -490,6 +490,11 @@ must also be in `GARDENER_HARNESS_ALLOW_UNSCOPED` ([Safety](#safety)).
 }
 ```
 
+**An open-source coding agent for the write modes** (aider, goose).
+[RECIPES.md](RECIPES.md) has a wrapper script, a provider entry and a
+safety section for each. They enforce none of the mode's scoping, so
+write modes stay refused until `GARDENER_HARNESS_ALLOW_UNSCOPED` lists them.
+
 ### The `anthropic-endpoint` kind
 
 An `anthropic-endpoint` provider runs Claude Code against anything that

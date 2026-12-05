@@ -96,6 +96,27 @@ it, a `free` one needs no flag, `routing.json` is byte-identical
 afterwards, partial evidence exits 1, unknown providers, a missing routing
 file and a non-empty `--keep` exit 2, and a paused health probe skips.
 
+`tests/test_harness_recipes.py` covers the coding-agent recipes
+([RECIPES.md](RECIPES.md)): `examples/harnesses/aider_agent.py` and
+`goose_agent.py`, each run for real through `dispatch.run_command_harness`
+with fake `aider`, `goose` and `gh` scripts first on `PATH` (they record
+their argv, environment and stdin) and a loopback HTTP server standing in for
+the model endpoint. It asserts the exact argv and environment each wrapper
+builds; aider's branch, push and `gh pr create` (never `gh pr merge`, even
+with a merge-eligible spec) and its cache cleaned out of the clone; goose's
+`gh` shim passing only the spec's `gh` subcommands, and `tend`'s dev-loop
+command inlined into its stdin; exit 75 with `blocked` (routing trigger
+`tempfail`) for an unreachable endpoint, a rejected or missing key, or a
+missing agent binary, with the key never echoed; exit 1 for an agent's
+non-zero exit, for aider making no commits, for a `file-issue` run that
+changed the clone, and for an agent still running at gardener's timeout less
+the wrapper's reserve (its child process killed, and the wrapper reporting
+before gardener would have to kill it); exit 2 for modes a wrapper doesn't
+serve and for a clone with its own `.aider.conf.yml` or `.env`; and that
+without `GARDENER_HARNESS_ALLOW_UNSCOPED` gardener refuses `implement` and
+`file-issue` before either wrapper starts. Linux only (shebang fakes,
+`/proc`). No real agent, model or GitHub is involved.
+
 `tests/test_routing_wiring.py` covers routing wired into gardener, with
 `_run_in_process_group` (or `run_agent`/`run_claude`) mocked and the health
 check patched. `run_agent`: with a repo but no routing file the dispatched
