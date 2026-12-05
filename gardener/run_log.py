@@ -15,6 +15,10 @@ launched any way other than a terminal someone was already watching —
 which is every unattended run, i.e. the entire case the dashboard exists
 for.
 
+The state dir comes from `state.default_state_dir`, the one resolution of
+`GARDENER_STATE_DIR` every module shares, so the log lands where the
+dashboard (which resolves it the same way) looks.
+
 The fix is deliberately gardener-local: gardener writes its own log, to a
 path gardener owns, and the dashboard reads it. It would have been fewer
 lines to teach the dashboard where this device's process supervisor
@@ -46,12 +50,13 @@ progress lines, not a dispatched `claude`'s output.
 from __future__ import annotations
 
 import contextlib
-import os
 import sys
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Iterator, Optional, TextIO
+
+from gardener import state
 
 LOGS_DIR_NAME = "logs"
 
@@ -65,15 +70,6 @@ LOGS_DIR_NAME = "logs"
 DEFAULT_KEEP = 30
 
 
-def _default_state_dir() -> Path:
-    # Same override and default as state.py/notify.py/overnight.py/
-    # repo_lock.py's own `_default_state_dir` — kept as a separate copy
-    # rather than a shared import, matching how those modules already each
-    # define it themselves.
-    override = os.environ.get("GARDENER_STATE_DIR")
-    return Path(override) if override else Path.home() / ".local" / "state" / "gardener"
-
-
 def default_logs_dir(state_dir: Optional[Path] = None) -> Path:
     """The directory run logs are written to.
 
@@ -81,7 +77,7 @@ def default_logs_dir(state_dir: Optional[Path] = None) -> Path:
     side; `tests/test_run_log.py` asserts the two agree, so a change to
     either can't silently leave the dashboard globbing an empty directory
     again."""
-    base = state_dir or _default_state_dir()
+    base = state_dir or state.default_state_dir()
     return base / LOGS_DIR_NAME
 
 

@@ -23,11 +23,11 @@ import json
 import os
 from pathlib import Path
 
+from gardener import state
+
 
 def default_allowlist_path() -> Path:
-    override = os.environ.get("GARDENER_STATE_DIR")
-    base = Path(override) if override else Path.home() / ".local" / "state" / "gardener"
-    return base / "merge_allowlist.json"
+    return state.default_state_dir() / "merge_allowlist.json"
 
 
 def _load(path: Path) -> list[str]:

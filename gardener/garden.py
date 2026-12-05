@@ -26,11 +26,11 @@ import json
 import os
 from pathlib import Path
 
+from gardener import state
+
 
 def default_garden_path() -> Path:
-    override = os.environ.get("GARDENER_STATE_DIR")
-    base = Path(override) if override else Path.home() / ".local" / "state" / "gardener"
-    return base / "garden.json"
+    return state.default_state_dir() / "garden.json"
 
 
 def _load(path: Path) -> list[str]:

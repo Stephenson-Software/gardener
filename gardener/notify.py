@@ -28,6 +28,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+from gardener import state
+
 
 class Level(str, Enum):
     """A notifier maps these onto its own presentation (e.g. Discord embed
@@ -113,18 +115,13 @@ DEVICE_NAME_ENV_VAR = "GARDENER_DEVICE_NAME"
 UNKNOWN_DEVICE_NAME = "unknown-device"
 
 
-def _default_state_dir() -> Path:
-    override = os.environ.get("GARDENER_STATE_DIR")
-    return Path(override) if override else Path.home() / ".local" / "state" / "gardener"
-
-
 def default_webhook_config_path() -> Path:
     """A gitignored, `.env`-style file next to gardener's sqlite state
     (`$GARDENER_STATE_DIR/notify.env`, same override gardener already uses
     for its run-history db) — for a persistent/cron context where setting
     an env var every invocation isn't practical. gardener never creates
     this file itself, only reads it."""
-    return _default_state_dir() / "notify.env"
+    return state.default_state_dir() / "notify.env"
 
 
 def _parse_env_style_file(path: Path) -> dict[str, str]:
