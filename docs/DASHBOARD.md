@@ -514,7 +514,11 @@ API-equivalent figure `claude -p` reports rather than the plan's meter,
 and interactive Claude use shares the same window without appearing here.
 Over the history it was built against, hits fell between $69 and $161 of
 trailing-5 h spend — which is why it is drawn as a band and the "near"
-alert fires at the band's lower edge.
+alert fires at the band's lower edge. A hit with no gardener spend in
+the window before it is listed but left out of the band: the window was
+used up by something gardener can't see, so it marks no threshold, and
+counting it put the band's lower edge at $0 and held the "near" alert up
+for any spend at all.
 
 `LIVE_SCHEMA` works like `PAYLOAD_SCHEMA`: a tab left open across a
 self-update refuses a payload it doesn't understand and asks to be
