@@ -175,7 +175,7 @@ session, so upgrading devices before the hub is harmless. The design is RFC
 
 | Panel | On the hub |
 |---|---|
-| Latest session, failures, per-night history, Recent runs | Combined across every device, ordered by timestamp. Recent runs gains a Device column. |
+| Latest session, failures, per-night history, Recent runs | Combined across every device, ordered by timestamp. Recent runs gains a Device column once its window holds runs from more than one device. |
 | Garden view | The union of every device's garden and merge allow-list, as each device last pushed them. These lists are display-only on the hub: they are never sent back to a device, and each device's own lists stay its own. |
 | Currently tending, in flight | From each device's latest heartbeat (see "Live heartbeats"). Each repo is tagged with its device. A **stale** device's repos (no beat for 3 of its intervals) are shown greyed and aren't counted in "in flight", because it may have stopped. |
 | Overnight budget and batch | One block per device under Latest session: **live** shows the device's budget and batch bars and "updated Ns ago"; **stale** shows the same greyed, with "last heard N min ago, may have stopped"; **idle** (ended, or unheard for 50 min) is one line. Age is measured on the hub's clock. |
@@ -190,6 +190,8 @@ Devices use these endpoints. Everything except `/healthz` needs a credential.
 | Endpoint | Who | What |
 |---|---|---|
 | `GET /healthz` | anyone | `ok`, no data |
+| `GET /login`, `POST /login` | anyone | The sign-in page and form, only when `GARDENER_HUB_USERAUTH_URL` is set; 404 otherwise (see "Setting up a hub" above) |
+| `GET /logout` | anyone | Ends the UserAuth session if there is one, clears the session cookies, and redirects to `/login` (or `/` without UserAuth) |
 | `POST /api/v1/runs` | device token | Body `{"runs": [...], "garden"?, "merge_allowlist"?}`, at most 500 runs. Answers `{"held": [uuid, ...]}`, listing every uuid from the batch the hub now holds. A row with an unknown `outcome`, a malformed uuid, repo, or timestamp, text that isn't valid Unicode, or a number that is non-finite or beyond 10^12 refuses the whole batch with a 400 naming the field; the device keeps it queued. A body that can't be decoded as JSON is a 400 too. |
 | `GET /api/v1/runs?repo=&limit=` | device token or operator | Newest runs across devices (`gardener status --all-devices`) |
 | `GET /api/v1/latest-success?repo=&mode=` | device token or operator | When `repo` last recorded a successful `mode` run on any device. `tend`'s orphaned-PR check asks this before continuing a marked PR, so a PR one device handed off isn't taken for interrupted work on another (see [Orphaned-PR check](#orphaned-pr-check)). |

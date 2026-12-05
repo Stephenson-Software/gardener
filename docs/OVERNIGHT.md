@@ -41,7 +41,7 @@ to my garden while I sleep" entry point:
    runs on shares real CPU/RAM across every process on it, with no
    guaranteed isolation between them (see the "no true always-on daemon
    guarantee" caveat below, itself a property of the host device, not of
-   gardener) — `2` is a deliberately modest default, and raising it further
+   gardener) — `1` is a deliberately modest default, and raising it
    is a decision to make with that tradeoff in mind, not a free speedup.
 3. `--allow-merge` is passed unconditionally to every dispatch. This is
    safe *without* `overnight` needing any merge-decision logic of its own:
@@ -114,10 +114,11 @@ to my garden while I sleep" entry point:
    alphabetically-sorted list every time), so a bare list index
    (`next_index`) genuinely means "the Nth repo in that stable order" from
    one run to the next — unchanged from before this flag existed.
-   `issue-count` and `random` do **not** have a stable ordering across runs
-   (a live issue count can change; a shuffle is fresh every time), so a
-   bare index would silently resume at the *wrong* repo — worse than no
-   cursor at all. Both instead resume by **repo name**: the cursor file
+   `issue-count`, `parpt` and `random` do **not** have a stable ordering
+   across runs (a live issue count or a RICE score can change; a shuffle is
+   fresh every time), so a bare index would silently resume at the *wrong*
+   repo — worse than no cursor at all. All three instead resume by **repo
+   name**: the cursor file
    gains a second field, `attempted` (a list of repo full names already
    attempted since the current pass through the garden began), read/written
    by `overnight.py`'s `read_attempted`/`write_attempted` and applied by
@@ -137,7 +138,7 @@ to my garden while I sleep" entry point:
    in 7 minutes of an 8-hour budget on 2026-10-11. `next_index` and `attempted` live in
    the *same* cursor file under different keys, so switching `--strategy`
    between runs never clobbers the other strategy's own progress — round-
-   robin's index and issue-count/random's attempted-name list simply sit
+   robin's index and the other strategies' attempted-name list simply sit
    side by side, each only ever read/written by its own strategy.
    **The cursor is written after every batch, not once when the run
    finishes** (`cmd_overnight`'s `persist_cursor`). On this device that's
@@ -190,7 +191,7 @@ to my garden while I sleep" entry point:
    that as exactly what it is: no run is recorded, no per-repo alert
    fires, the batch summary lists it as "skipped (locked by another
    gardener process)" without counting it as attempted or errored, and the
-   name-keyed cursor (`issue-count`/`random`) leaves it out so it is
+   name-keyed cursor (`issue-count`/`parpt`/`random`) leaves it out so it is
    re-attempted next run rather than deferred a whole cycle. (Round-robin's
    bare index can't single out one repo in the middle of a batch, so under
    that strategy it comes round again next cycle like any other repo the
@@ -381,6 +382,7 @@ working `cron`/`systemd` — the straightforward version, for a user with
 
 ```cron
 # crontab -e
+PATH=/home/you/.local/bin:/usr/local/bin:/usr/bin:/bin
 0 1 * * * /home/you/.venvs/gardener/bin/gardener overnight --hours 8
 ```
 
@@ -389,6 +391,7 @@ or, as a systemd user timer:
 ```ini
 # ~/.config/systemd/user/gardener-overnight.service
 [Service]
+Environment=PATH=/home/you/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/you/.venvs/gardener/bin/gardener overnight --hours 8
 
 # ~/.config/systemd/user/gardener-overnight.timer
@@ -401,8 +404,12 @@ WantedBy=timers.target
 `cron`'s own invocation environment is famously minimal (no login shell,
 no `.bashrc`) — the same PATH lesson from the Task Scheduler recipe above
 applies here too: use an absolute path to the `gardener` binary (as
-above) rather than relying on `PATH` at all, and don't assume anything
-`~/.bashrc`/`~/.profile` sets up will be present.
+above), and don't assume anything `~/.bashrc`/`~/.profile` sets up will be
+present. The absolute path alone is not enough, though: gardener itself
+looks up `claude` (and `gh`) on `PATH` for every dispatch, so set `PATH`
+explicitly to include wherever they are installed (the `PATH=` line and
+`Environment=PATH=` above; `/home/you/.local/bin` stands in for yours),
+just as `bin/run-overnight.sh` exports it.
 
 ## Device-wide failures abort the run instead of consuming the garden
 
