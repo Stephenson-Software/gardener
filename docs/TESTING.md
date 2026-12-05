@@ -95,7 +95,9 @@ default branch` wrapper the network class always arrives inside is
 deliberately *not* enough to classify on its own, that the retry stops as
 soon as auth recovers and gives up once the backoff is exhausted, and that a
 usage limit is flagged blocked but never retried), always with `sleep_fn`
-injected so no test actually sleeps; `tests/test_state.py`
+injected so no test actually sleeps. Every mode with `Bash` but not the
+merge pattern gets the `gh pr merge` deny rule, and a merge-eligible `tend`
+doesn't; `tests/test_state.py`
 also pins the `GARDENER_STATE_DIR` contract across every module that
 resolves it — `state.py`, `garden.py`, `merge_allowlist.py`,
 `overnight.py`, `notify.py`, `run_log.py`, `repo_lock.py`, and
