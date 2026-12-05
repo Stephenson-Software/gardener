@@ -103,6 +103,20 @@ reuse and ends the session. Exchanges are shared in memory for 60 seconds, becau
 refresh tokens are single-use and tabs and the dashboard's poll race each
 other, so a UserAuth-enabled hub must run as a single process.
 
+Signing in during a UserAuth outage shows the same "Sign-in failed." page
+as a wrong password, with the same 401. That is deliberate: the hub only
+asks UserAuth about usernames on `GARDENER_HUB_OPERATORS`, so a different
+page for an outage would let anyone find out which names are on the list.
+The reason goes to the hub's stderr instead, after the line saying what
+UserAuth did:
+
+```
+gardener hub: UserAuth /login answered 503
+gardener hub: sign-in failed because UserAuth was unavailable (see the line above), not because of the password
+```
+
+Neither line names the user or the password.
+
 ## Configuring a device
 
 On each device, put this in `~/.local/state/gardener/hub.env` (or export

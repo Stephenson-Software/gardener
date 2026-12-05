@@ -914,6 +914,28 @@ class TestUserAuthSignIn(_HubTestCase):
     def test_a_wrong_password_and_an_unknown_user_look_the_same(self):
         self.assertEqual(self._login("dan", "nope")[2], self._login("stranger", "pw")[2])
 
+    def test_an_outage_at_sign_in_shows_the_same_page_and_says_why_in_the_log(self):
+        # Issue #248: the page must not tell an outage from a wrong
+        # password (an allowlisted name would then answer differently from
+        # any other), so only stderr says what happened.
+        with redirect_stderr(io.StringIO()) as wrong_log:
+            wrong = self._login("dan", "nope")
+        _UserAuthStub.failing["/login"] = 503
+        with redirect_stderr(io.StringIO()) as outage_log:
+            outage = self._login("dan", "s3cretpw")
+        self.assertEqual(outage[0], 401)
+        self.assertNotIn("Set-Cookie", outage[1])
+        self.assertEqual(outage[2], wrong[2])
+        logged = outage_log.getvalue()
+        self.assertIn(
+            "sign-in failed because UserAuth was unavailable "
+            "(see the line above), not because of the password",
+            logged,
+        )
+        self.assertIn("UserAuth /login answered 503", logged)
+        self.assertNotIn("s3cretpw", logged)
+        self.assertNotIn("UserAuth was unavailable", wrong_log.getvalue())
+
     def test_session_checks_are_cached(self):
         _, headers, _ = self._login("dan", "pw")
         session = _jar(headers)

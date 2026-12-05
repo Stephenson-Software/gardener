@@ -519,7 +519,8 @@ mismatch. For UserAuth sign-in:
 redirect to `/login`, cookie attributes, the operator allowlist enforced
 both at sign-in *and* on every cookie (a token minted at UserAuth directly
 is refused), identical failure pages for a wrong password and an unknown
-user, one `/session/validate` per cache window, sign-out revoking, and
+user, the same page for a UserAuth outage at sign-in with the reason only
+on stderr (never the password), one `/session/validate` per cache window, sign-out revoking, and
 (`TestUnusableUserAuth`, against the same loopback stand-in for a
 misconfigured proxy) a truncated answer, a 200 that isn't a JSON object
 (`null` included, which would otherwise read as a refusal), a validate

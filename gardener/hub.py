@@ -629,6 +629,15 @@ class UserAuthClient:
         try:
             answer = self._call("POST", "/login", {"username": username, "password": password})
         except UserAuthUnavailable:
+            # The page stays the same "Sign-in failed." as for a wrong
+            # password, so it can't be used to enumerate the allowlist
+            # (issue #248). Only the operator's log says why. No username:
+            # no other line here logs one.
+            print(
+                "gardener hub: sign-in failed because UserAuth was unavailable "
+                "(see the line above), not because of the password",
+                file=sys.stderr,
+            )
             return None
         return self._tokens(answer) if answer else None
 
