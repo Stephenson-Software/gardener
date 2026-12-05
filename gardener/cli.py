@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from string import Template
-from typing import Optional
+from typing import Callable, List, Optional
 
 from gardener import (
     conventions, dashboard, dev_loop, doctor, garden, heartbeat, hub, merge_allowlist, notify,
@@ -1495,6 +1495,43 @@ def cmd_tend(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+def _notify_membership(
+    list_name: str, verb: str, repo: str, list_repos: Callable[[], List[str]], level: notify.Level
+) -> None:
+    """Alert on a change to one of the two opt-in safety lists (issue #154).
+
+    Called by `cmd_garden` and `cmd_allowlist` only when the mutation
+    actually changed the list: `garden.add`/`merge_allowlist.add` (and
+    their `remove`s) return False for a no-op, and an "already present"
+    alert is noise.
+
+    This is a deliberate exception to the stance `_notify_self_update`
+    records, that a command typed by hand needs no alert because its
+    output already reaches the person who typed it. These two lists are
+    safety gates rather than preferences: `garden add` enrols a repo in
+    unattended overnight dispatch, and `allowlist add` lets those
+    unattended runs merge into it. The audience for this alert is not
+    the person at the keyboard but anyone else watching the channel, and
+    the record of which device changed a gate and when. The callers pick
+    the level: allow-list `add` is WARNING because it widens what an
+    unattended run may do; every other change is INFO.
+
+    Mirrors `_notify_run`'s shape and never raises: the list write is the
+    real work, and it must not be reported as failed because a webhook
+    did. `list_repos` re-reads the list for the new size inside the same
+    try, so even a failed re-read only costs the alert.
+    """
+    try:
+        size = len(list_repos())
+        noun = "repo" if size == 1 else "repos"
+        preposition = "to" if verb == "added" else "from"
+        title = f"gardener {list_name}: {verb} {repo}"
+        message = f"{repo} was {verb} {preposition} the {list_name}.\n\n{list_name} size: {size} {noun}"
+        notify.default_notifier().notify(title, message, level)
+    except Exception as e:  # noqa: BLE001 - alerting must never break the change it reports on
+        print(f"gardener: notification failed (non-fatal): {e}", file=sys.stderr)
+
+
 def cmd_allowlist(args: argparse.Namespace) -> int:
     path = args.allowlist_path
     if args.allowlist_action == "list":
@@ -1508,10 +1545,26 @@ def cmd_allowlist(args: argparse.Namespace) -> int:
     if args.allowlist_action == "add":
         added = merge_allowlist.add(args.repo, path=path)
         print(f"{'added' if added else 'already present'}: {args.repo}")
+        if added:
+            _notify_membership(
+                "merge allow-list",
+                "added",
+                args.repo,
+                lambda: merge_allowlist.list_allowed(path=path),
+                notify.Level.WARNING,
+            )
         return 0
     if args.allowlist_action == "remove":
         removed = merge_allowlist.remove(args.repo, path=path)
         print(f"{'removed' if removed else 'was not present'}: {args.repo}")
+        if removed:
+            _notify_membership(
+                "merge allow-list",
+                "removed",
+                args.repo,
+                lambda: merge_allowlist.list_allowed(path=path),
+                notify.Level.INFO,
+            )
         return 0
     raise AssertionError(f"unreachable allowlist_action: {args.allowlist_action}")
 
@@ -1533,10 +1586,14 @@ def cmd_garden(args: argparse.Namespace) -> int:
     if args.garden_action == "add":
         added = garden.add(args.repo, path=path)
         print(f"{'added' if added else 'already present'}: {args.repo}")
+        if added:
+            _notify_membership("garden", "added", args.repo, lambda: garden.list_garden(path=path), notify.Level.INFO)
         return 0
     if args.garden_action == "remove":
         removed = garden.remove(args.repo, path=path)
         print(f"{'removed' if removed else 'was not present'}: {args.repo}")
+        if removed:
+            _notify_membership("garden", "removed", args.repo, lambda: garden.list_garden(path=path), notify.Level.INFO)
         return 0
     raise AssertionError(f"unreachable garden_action: {args.garden_action}")
 
@@ -2279,7 +2336,9 @@ def _notify_self_update(result: selfupdate.UpdateResult) -> None:
     Scoped to the unattended `overnight` path on purpose: `gardener
     update` run by hand already prints the same outcome to a human who is
     watching, and firing a Discord alert at someone for a command they
-    just typed is noise, not visibility.
+    just typed is noise, not visibility. The one deliberate exception is
+    a change to the garden or the merge allow-list, which are safety
+    gates rather than preferences; see `_notify_membership`.
     """
     level = _SELF_UPDATE_ALERT_LEVELS.get(result.status)
     if level is None:

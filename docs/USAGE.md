@@ -224,6 +224,14 @@ See also [Merge allow-list mechanics](SAFETY.md#merge-allow-list-mechanics)
 in the safety model for exactly how this is enforced at the tool-scoping
 level.
 
+With a webhook configured, every `add`/`remove` that actually changes this
+list, or the garden (`gardener garden add/remove`, see
+[Overnight](OVERNIGHT.md)), sends an alert: `allowlist add` at WARNING
+because it widens what an unattended run may do, every other change at
+INFO. "already present" / "was not present" no-ops send nothing, and a
+failed alert prints a warning to stderr without changing the exit code.
+See [Garden and merge allow-list membership alerts](ALERTING.md#garden-and-merge-allow-list-membership-alerts).
+
 ## `gardener hub` — sharing run history across devices
 
 Optional. Without it every device's run history stays local, exactly as

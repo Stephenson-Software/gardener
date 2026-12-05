@@ -81,9 +81,9 @@ on" posture `_notify_run` itself already had for a bad webhook.
 `_notify_run` owns the per-run alerting *business logic* — turning a
 recorded `state.Run`'s `outcome`/`mode` into a severity — deliberately
 kept out of `notify.py` itself, which only knows how to present an
-already-decided `(title, message, level)`. (`_notify_self_update`, below,
-is the one other place that decides a severity, and follows the same
-split.)
+already-decided `(title, message, level)`. (`_notify_self_update` and
+`_notify_membership`, below, are the other places that decide a severity,
+and follow the same split.)
 
 - `outcome == "error"` → always `Level.ERROR`, regardless of mode. This is
   the case most worth getting right (an error is the easiest outcome to
@@ -112,6 +112,48 @@ that for a repo the other run tended successfully five minutes later
 summary, as its own "skipped (locked by another gardener process)" line
 that never lowers the summary's level.
 
+## Garden and merge allow-list membership alerts
+
+`gardener garden add/remove` and `gardener allowlist add/remove` change
+the two opt-in lists that gate unattended work: the garden decides which
+repos `overnight` dispatches into with nobody watching, and the merge
+allow-list decides which of those dispatches may `gh pr merge`. Adding a
+repo to both is the highest-consequence local state change gardener
+supports, so `cmd_garden` and `cmd_allowlist` hand every change to
+`cli.py`'s `_notify_membership` (issue #154):
+
+| Command | Level | Why |
+|---|---|---|
+| `garden add` | `Level.INFO` | Enrols a repo in unattended dispatch; its own runs will alert from then on |
+| `garden remove` | `Level.INFO` | Only narrows what runs unattended |
+| `allowlist add` | `Level.WARNING` | Widens what an unattended run may do (merge) without a human present |
+| `allowlist remove` | `Level.INFO` | Only narrows it |
+
+The title names the list, the change and the repo (for example "gardener
+merge allow-list: added owner/repo"), and the message gives the list's new
+size. The device footer comes from `DiscordNotifier` as for every other
+alert, so a change made on another box says which one.
+
+- **No-ops stay silent.** `garden.add`/`merge_allowlist.add` (and the
+  `remove`s) return `False` when the list didn't change, and an "already
+  present" alert is noise. `list` never alerts.
+- **A failed alert never fails the command.** The list write is the real
+  work and has already happened by the time the alert is built, so the
+  re-read for the new size, `default_notifier()` and `notify()` all sit
+  inside one try/except that prints "notification failed (non-fatal)" to
+  stderr. The exit code stays 0, the same shape as `_notify_run`.
+
+This is a deliberate exception to the "a command typed by hand needs no
+alert" stance below. That stance holds for `gardener update` because its
+output already reaches the only person who needs it. A safety-gate change
+has a second audience: anyone else watching the channel, and the record
+of which device changed a gate and when. Before this, the first the
+channel heard of a new repo was a tend outcome for a name nobody had seen.
+
+Privacy: the webhook now learns a repo name when it joins the garden
+rather than at its first tend. If the garden is private and the Discord
+channel is not, that's worth knowing before adding a repo.
+
 ## Self-update alerts
 
 `gardener overnight` fast-forwards gardener's own checkout before tending
@@ -139,7 +181,9 @@ evidence is a line on stderr that, on an unattended device, nobody reads.
 
 Scoped to `overnight` on purpose — `gardener update` typed by hand already
 prints its outcome to someone watching, so alerting there would be noise
-rather than visibility.
+rather than visibility. Garden and allow-list changes are the one
+deliberate exception to that rule; see
+[the section above](#garden-and-merge-allow-list-membership-alerts).
 
 `SKIPPED_NO_GIT` is worth calling out: unlike the others it's a permanent
 property of a non-editable install, so it will fire every night until the
