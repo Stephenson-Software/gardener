@@ -1,14 +1,17 @@
 # Usage
 
 ```
-gardener align --repo <owner/repo> [--implement] [--file-issue] [--conventions-subdir <path>]
-gardener tend --repo <owner/repo> [--allow-merge]
+gardener align --repo <owner/repo> [--implement | --file-issue] [--model M] [--timeout SECONDS] [--conventions-repo <git-url>] [--conventions-subdir <path>] [--no-refresh-conventions] [--no-refresh-target]
+gardener tend --repo <owner/repo> [--allow-merge] [--model M] [--timeout SECONDS] [--no-refresh-target]
 gardener allowlist list | add --repo <owner/repo> | remove --repo <owner/repo>
 gardener garden list | add --repo <owner/repo> | remove --repo <owner/repo>
-gardener overnight [--hours N] [--timeout SECONDS] [--concurrency N] [--strategy round-robin|issue-count|random|parpt] [--rescore-limit N] [--broken-first-limit N] [--max-runs N] [--max-tokens N] [--no-self-update] [--no-preflight]
+gardener overnight [--hours N] [--model M] [--timeout SECONDS] [--concurrency N] [--strategy round-robin|issue-count|random|parpt] [--rescore-limit N] [--broken-first-limit N] [--max-runs N] [--max-tokens N] [--no-self-update] [--no-preflight]
 gardener score [--repo <owner/repo>]... [--all] [--limit N] [--stale-days N] [--list [--json]] [--model M] [--timeout SECONDS]
 gardener doctor [-v | --verbose] [--offline]
 gardener status [--repo <owner/repo>] [--limit N]
+gardener route --repo <owner/repo> [--mode MODE] [--path <dir>] [--no-health] [--no-ready]
+gardener ps [-a] [-q] | stop [--all] [-t SECONDS] [session...] | kill [--all] [-s SIGNAL] [session...]
+gardener hub serve | sync | status | devices | digest | city-still | token
 gardener tail-transcript <path> [-f | --follow]
 gardener dashboard [--port N]
 gardener update [--check]

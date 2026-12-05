@@ -100,6 +100,12 @@ split.)
   hand to be covered — it falls into the mutation branch automatically
   unless it's literally `"report"`.
 
+The message is the run's summary. A run that [provider
+routing](HARNESSES.md#provider-routing) sent somewhere also gets a
+`provider: <name>` line (`_provenance_line`), with `(escalated from
+<name>:<trigger>, ...)` when earlier providers were tried first; an
+unrouted run's message has no such line.
+
 One dispatch outcome deliberately never reaches `_notify_run` at all: a
 repo skipped because another gardener process holds its per-repo lock
 (see [Concurrent dispatch safety](USAGE.md#concurrent-dispatch-safety)).

@@ -13,14 +13,18 @@ gardener/
     __init__.py      — package docstring and __version__; no runtime logic
     __main__.py      — `python3 -m gardener` entry point (delegates to
                        cli.main, same as the `gardener` console script)
-    cli.py          — argparse CLI (align, tend, allowlist, garden, overnight, score,
-                       status, tail-transcript, dashboard, update), prompt
-                       building, orchestration
+    cli.py           — argparse CLI (align, tend, allowlist, garden, overnight,
+                       score, ps/stop/kill, doctor, status, route, hub,
+                       tail-transcript, dashboard, update), prompt building,
+                       orchestration
     dispatch.py      — the safety-gated subprocess wrapper around the agent:
                        `claude -p` by default (Mode/ModeSpec definitions and
                        tend_mode_spec() for every mode, including tend's
                        per-invocation merge gate), or a configured `command`
-                       harness via run_agent (see docs/HARNESSES.md)
+                       harness via run_agent (see docs/HARNESSES.md); also the
+                       lean opening-request profile, the `gh pr merge` deny
+                       rule for runs that aren't merge-eligible, token usage
+                       from each result, and the routed path (_run_routed)
     endpoint.py      — AnthropicEndpoint: the child environment that points
                        `claude` at an Anthropic-compatible endpoint (base URL,
                        key read from a named env var, model ids, context
@@ -60,7 +64,8 @@ gardener/
     conventions.py   — resolves the configured conventions repo URL (no
                        built-in default) and clones/refreshes its local cache
     state.py         — SQLite-backed run history (each row carrying a
-                       run_uuid and the device that dispatched it), plus
+                       run_uuid, the device that dispatched it, its routing
+                       provider and its token counts), plus
                        repo_stats()'s
                        all-time per-repo aggregates for the garden view and
                        session_stats()' newest-contiguous-burst window for
@@ -77,8 +82,17 @@ gardener/
                        HealthProbe, Readiness, RepoProfiler, RoutingSource,
                        ConcurrencyLimiter, UsageLedger, AgentRunner,
                        RoutingObserver),
-                       adapters/ (one implementation per file), service.py
-                       (RoutingService, the composition root). Called by
+                       adapters/ (one implementation per file: the
+                       claude-code, command and anthropic-endpoint provider
+                       kinds, the HTTP health probe and AssumeHealthy,
+                       DispatchReadiness and DispatchRunner over dispatch.py,
+                       the filesystem profiler, the routing.json source,
+                       per-provider semaphore slots, the run-history usage
+                       ledger for budgets, and the stderr/null observers),
+                       service.py (RoutingService, the composition root),
+                       __main__.py (`python -m gardener.routing`, the same
+                       explanation as `gardener route` for any checkout,
+                       without readiness checks). Called by
                        dispatch.run_agent when a routing file exists, by
                        `gardener route` to explain a decision, and by
                        `overnight` to plan batches. The core never imports
@@ -159,6 +173,9 @@ gardener/
                        building for /api/city and the still; off unless
                        GARDENER_HUB_WEATHER is on (see Hub's "Weather")
     prompts/align_repo.md.tmpl — the prompt template dispatched to Claude
+    web/             — static files garden3d.py and fleetcity.py serve: the
+                       /3d and /city pages and their committed js/wasm
+                       builds, plus the vendored Strata web kit scripts
   tests/             — unit tests, one test_<module>.py per module above
                        that has runtime logic (every module but __init__.py
                        and __main__.py; see docs/TESTING.md for what each

@@ -307,9 +307,10 @@ The routing file is `routing.json` in the state directory
 | `modes` | Modes it's trusted with (`*` for all). Set from evidence, such as a capability eval run against the provider |
 | `max_tier` | Largest repo tier it's trusted with: `S`, `M` or `L` (default) |
 | `health_url` | Optional. Probed before each run (3 s). Unreachable, `{"ok": false}` or `{"paused": true}` skips it |
-| `rules` | First rule matching (mode, tier) gives the ordered provider list |
+| `rules` | First rule matching (mode, tier) gives the ordered provider list. A rule's `modes` and `tiers` default to `["*"]`. A run no rule (or repo override) matches is refused |
 | `repos.<owner/name>` | `tier` (override the profile), `providers` (pin a list), `local_only` |
 | `tier_tokens` | Tier bounds in estimated tokens (default `{"S": 60000, "M": 400000}`) |
+| `context_multiple` | How many times its `context_tokens` a repo's estimated size may be before a provider is skipped (default 8) |
 | `escalate_on` | Which of `blocked`, `timeout`, `tempfail` (exit 75), `error` move a run to the next provider (default all four) |
 | `providers.<name>.budget` | Optional caps, e.g. `{"runs_per_day": 20, "tokens_per_week": 5000000}`. Keys are `runs` or `tokens`, `_per_`, `hour`, `day` or `week`; values positive whole numbers. See [Budgets](#budgets) |
 
@@ -394,6 +395,91 @@ without dispatching anything (see [USAGE.md](USAGE.md#provider-routing)).
 
 ## Pick your provider
 
+### Quickstart
+
+Routing is off until a `routing.json` exists in the state directory
+(`~/.local/state/gardener/routing.json`, or under `$GARDENER_STATE_DIR`,
+or wherever `GARDENER_ROUTING` points). Each file below is complete: copy
+one, check it with `gardener route --repo owner/name`, and widen `modes`
+and `max_tier` only once a provider has earned it. A file needs at least
+one provider and a rule naming it; a rule with no `modes` or `tiers`
+matches everything. [Provider routing](#provider-routing) has every key.
+
+**Claude Code on your subscription.** The same runs as with no routing
+file, now with a name, a concurrency limit and an optional
+[budget](#budgets):
+
+```json
+{
+  "providers": {
+    "claude": {"harness": "claude-code", "cost": "subscription", "concurrency": 2,
+               "budget": {"runs_per_day": 40}}
+  },
+  "rules": [{"providers": ["claude"]}]
+}
+```
+
+**The metered Anthropic API** (`anthropic-endpoint`). Export the key under
+the name the file gives (`export ANTHROPIC_API_KEY_GARDENER=...`); the
+file never holds the key:
+
+```json
+{
+  "providers": {
+    "claude-api": {"harness": "anthropic-endpoint", "base_url": "https://api.anthropic.com",
+                   "api_key_env": "ANTHROPIC_API_KEY_GARDENER", "cost": "metered",
+                   "budget": {"tokens_per_day": 2000000}}
+  },
+  "rules": [{"providers": ["claude-api"]}]
+}
+```
+
+**A self-hosted model or an Anthropic-compatible proxy**
+(`anthropic-endpoint`), such as llama.cpp's `llama-server` or a
+translating proxy in front of an OpenAI-style backend. Point `base_url` at
+your server's root (not `/v1`), name the variable holding the key it
+expects, and set `context_tokens` to the context it actually serves. Here
+it takes small report runs, and everything else stays on the subscription:
+
+```json
+{
+  "providers": {
+    "self-hosted": {"harness": "anthropic-endpoint",
+                    "base_url": "http://your-model-server.example:8080",
+                    "api_key_env": "SELF_HOSTED_KEY", "auth_header": "bearer",
+                    "model": "local-coder", "cost": "free", "local": true,
+                    "context_tokens": 65536, "modes": ["report"], "max_tier": "M"},
+    "claude": {"harness": "claude-code"}
+  },
+  "rules": [
+    {"modes": ["report"], "tiers": ["S", "M"], "providers": ["self-hosted", "claude"]},
+    {"providers": ["claude"]}
+  ]
+}
+```
+
+**A `command` harness**, any program speaking [the command
+contract](#the-command-contract), here the included Ollama report agent.
+A routing file can't let it run anything past report: for that the mode
+must also be in `GARDENER_HARNESS_ALLOW_UNSCOPED` ([Safety](#safety)).
+
+```json
+{
+  "providers": {
+    "ollama": {"harness": "command",
+               "command": ["python3", "/path/to/gardener/examples/harnesses/ollama_report_agent.py"],
+               "cost": "free", "local": true, "context_tokens": 32768, "modes": ["report"]},
+    "claude": {"harness": "claude-code"}
+  },
+  "rules": [
+    {"modes": ["report"], "providers": ["ollama", "claude"]},
+    {"providers": ["claude"]}
+  ]
+}
+```
+
+### The `anthropic-endpoint` kind
+
 An `anthropic-endpoint` provider runs Claude Code against anything that
 serves the Anthropic Messages API, with no wrapper script: gardener starts
 `claude` with the endpoint's settings in its environment. Everything else is
@@ -409,7 +495,7 @@ evidence.
 | `api_key_env` | Required. The **name** of the environment variable holding the key, never the key itself. A routing file holds no secrets |
 | `auth_header` | `x-api-key` (default; Claude Code's `ANTHROPIC_API_KEY`), which the Anthropic API expects, or `bearer` (`Authorization: Bearer`, Claude Code's `ANTHROPIC_AUTH_TOKEN`), which many proxies expect |
 | `model` | The model id to request. Passed as `--model` and as every Claude Code model-alias variable (`ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`/`_SONNET_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`), so no request asks the endpoint for a Claude model it doesn't serve. Unset leaves Claude Code's defaults, which only suit the Anthropic API |
-| `small_model` | Optional model for Claude Code's background requests (`ANTHROPIC_DEFAULT_HAIKU_MODEL`). Defaults to `model` |
+| `small_model` | Optional model for Claude Code's background requests (`ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`). Defaults to `model` |
 | `claude_bin` | Optional, as for `claude-code` |
 
 The provider's `context_tokens` becomes `CLAUDE_CODE_MAX_CONTEXT_TOKENS`,

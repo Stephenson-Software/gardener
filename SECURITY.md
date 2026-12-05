@@ -28,8 +28,9 @@ repo to the `overnight` opt-in list once you trust its generated dev-loop
 skill to run unattended.
 
 The full safety model — the `--tools`/`--permission-mode`/`--allowedTools`
-layering per mode, why `bypassPermissions` is a hard reject enforced in
-`dispatch.py` rather than a convention, how headless `tend` handles the
+layering per mode, the `--disallowedTools "Bash(gh pr merge *)"` deny rule
+on every run that isn't merge-eligible, why `bypassPermissions` is a hard
+reject enforced in `dispatch.py` rather than a convention, how headless `tend` handles the
 "ask a human before merging" problem with nobody there to ask, and the
 merge allow-list mechanics (`merge_allowlist.py` defaults to
 nothing-allowed when its config file is missing) — is documented in
@@ -43,6 +44,14 @@ checked afterward for changes to the clone; every write mode is refused
 unless it is listed in `GARDENER_HARNESS_ALLOW_UNSCOPED`, which makes enforcing that
 spec the command's responsibility. See
 **[docs/HARNESSES.md](docs/HARNESSES.md#safety)**.
+
+Optional [provider routing](docs/HARNESSES.md#provider-routing) only
+chooses between these harness configurations; it can't widen a mode's
+scope or a `command` harness's unscoped modes. Its `anthropic-endpoint`
+provider is Claude Code, scoped exactly as above, pointed at another
+Anthropic-compatible endpoint. A routing file holds no secrets: one with a
+credential-looking key is rejected, and an endpoint's key is read from the
+environment variable the file names.
 
 A repository crafted to manipulate a dispatched run (e.g. planted
 instructions in `CLAUDE.md` aimed at the agent rather than at humans) is
