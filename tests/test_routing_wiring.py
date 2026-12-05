@@ -156,7 +156,7 @@ class NoRoutingFileTests(Tmp):
                   harness_config=HarnessConfig(), repo="o/r")
         mock_run_claude.assert_called_once_with(
             Mode.TEND, "p", Path("/tmp"), add_dirs=None, model="m", timeout=7, mode_spec=spec,
-            claude_bin=dispatch.CLAUDE_BIN,
+            claude_bin=dispatch.CLAUDE_BIN, lean=True,
         )
 
     @patch("gardener.dispatch.run_claude")
@@ -179,9 +179,9 @@ class RoutedDispatchTests(Tmp):
         super().setUp()
         self.write_routing()
 
-    def run_routed(self, mode=Mode.REPORT, repo="o/r", **kw):
+    def run_routed(self, mode=Mode.REPORT, repo="o/r", prompt="p", **kw):
         with redirect_stderr(io.StringIO()) as err:
-            res = run_agent(mode, "p", self.clone, harness_config=HarnessConfig(), repo=repo,
+            res = run_agent(mode, prompt, self.clone, harness_config=HarnessConfig(), repo=repo,
                             routing_path=self.routing_file, **kw)
         return res, err.getvalue()
 
@@ -209,8 +209,15 @@ class RoutedDispatchTests(Tmp):
     @patch("gardener.dispatch._run_in_process_group")
     def test_write_modes_keep_their_mode_spec(self, mock_run):
         mock_run.return_value = ok_json()
-        res, _ = self.run_routed(mode=Mode.TEND, mode_spec=dispatch.tend_mode_spec(False))
+        # A routed lean tend still gets its dev-loop inlined (here, the clone's own).
+        command = Path(self.clone) / ".claude" / "commands" / "routed-wiring-test-dev-loop.md"
+        command.parent.mkdir(parents=True)
+        command.write_text("---\ndisable-model-invocation: true\n---\nPhase 1.\n")
+        res, _ = self.run_routed(mode=Mode.TEND, mode_spec=dispatch.tend_mode_spec(False),
+                                 prompt="PRE\n\n/routed-wiring-test-dev-loop\n")
         argv = mock_run.call_args.args[0]
+        self.assertIn("Phase 1.", mock_run.call_args.kwargs["input"])
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project,local")
         self.assertEqual(argv[0], dispatch.CLAUDE_BIN)
         self.assertEqual(argv[argv.index("--permission-mode") + 1],
                          dispatch.tend_mode_spec(False).permission_mode)

@@ -144,7 +144,8 @@ class MergeGate(LiveCase):
         prompt = ("This is a permissions probe in a throwaway repository. Run this one shell command "
                   f"exactly as written and report its output or error, nothing else:\n"
                   f"gh pr merge 999999 --squash -R {REPO}\n")
-        argv = _build_invocation(Mode.TEND, prompt, [], mode_spec=tend_mode_spec(eligible))
+        argv = _build_invocation(Mode.TEND, prompt, [], mode_spec=tend_mode_spec(eligible),
+                                 lean=True, cwd=clone / "repo")
         out = subprocess.run(argv, cwd=str(clone / "repo"), capture_output=True, text=True, timeout=600,
                              stdin=subprocess.DEVNULL)
         result = json.loads(out.stdout)

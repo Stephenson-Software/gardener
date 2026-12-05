@@ -30,6 +30,7 @@ the same way.
 | `GARDENER_ALIGN_TIMEOUT` | Seconds an `align` run may take, any mode (default 1800). `--timeout` wins |
 | `GARDENER_TEND_TIMEOUT` | Seconds a `tend` run may take (default 2700). `--timeout` on `tend` or `overnight` wins. `overnight` also uses it as its per-repo budget headroom |
 | `GARDENER_CREATE_DEV_LOOP_TIMEOUT` | Seconds the create-dev-loop step before a first `tend` may take (default 900) |
+| `GARDENER_CLAUDE_LEAN` | `claude-code` only. On (default) starts each run with a smaller opening request ([Lean dispatch](#lean-dispatch)); `0`/`false`/`off` builds the argv exactly as before it existed. Any other value is an error |
 
 The model and timeout settings apply to Claude Code too. A slower local
 model usually needs longer timeouts than the defaults, which were sized
@@ -45,6 +46,113 @@ gardener align --repo owner/repo
 `gardener doctor` checks for the configured command (or
 `GARDENER_CLAUDE_BIN`) instead of `claude`, and reports a misconfigured
 harness as an error.
+
+## Lean dispatch
+
+Every turn of a run resends its opening context, so whatever Claude Code
+loads before gardener's prompt is paid for again on each turn. By default
+(`GARDENER_CLAUDE_LEAN`), a `claude-code` run starts without what a
+gardener run never uses. Tool scoping is untouched: `--tools`,
+`--permission-mode` and `--allowedTools` are built exactly as without it.
+
+| Flag | Modes | What it drops |
+|---|---|---|
+| `--setting-sources project,local` | all | The operator's user settings: their CLAUDE.md, user-level hooks and permission rules, skills and commands. The clone's own CLAUDE.md and `.claude/settings.json` still load. Login is not a setting source and keeps working |
+| `--disable-slash-commands` | all but tend | Any skill or command expansion. It also removes the `Skill` tool, built-in skills included, so `tend` (whose one pre-approved skill is the built-in `code-review`) doesn't get it; with user settings dropped its listing holds only Claude Code's built-in skills and the clone's own |
+| `--settings` `autoMemoryEnabled: false` | all | The auto-memory instructions |
+| `--settings` `skillListingMaxDescChars: 1` | all | Skill descriptions in the listing (names stay; `tend` may only call `code-review`, which its prompt names) |
+| `--settings` `claudeMdExcludes` | all | Every CLAUDE.md above the clone and the user one. Claude Code walks up from the working directory, so a clone under `$HOME` would otherwise load `~/.claude/CLAUDE.md` as the project's |
+
+Everything else in user settings stops applying too, such as a default
+`model`, an `env` block, user hooks (a `PreToolUse` guard, a `Stop`
+hook) and `apiKeyHelper`: use `GARDENER_HARNESS_MODEL`, or a
+`GARDENER_CLAUDE_BIN` wrapper that sets what you need, or the clone's own
+`.claude/settings.json`, or turn lean off. MCP servers were never loaded
+(`--strict-mcp-config` is passed for every mode). Separately from lean,
+every mode with `Bash` that isn't merge-eligible gets a `--disallowedTools`
+deny rule for the merge command, because a user-level allow rule would
+otherwise pre-approve it ([SAFETY.md](SAFETY.md#merge-allow-list-mechanics));
+with lean on no user rule is loaded, so it is defence in depth.
+`--bare` is not used: it never reads OAuth credentials, so a subscription
+login would stop working.
+
+### Dev-loop commands (`tend`, `create-dev-loop`)
+
+These two prompts name a command on a line of their own: `/<slug>-dev-loop`
+for `tend`, `/create-dev-loop` for its bootstrap. Claude Code only expands
+a slash command when the prompt starts with one, and gardener's prompts
+start with the headless preamble, so that line was never expanded (measured:
+the command text was absent from the request). Runs loaded their
+instructions by calling the `Skill` tool with the command's name, which
+only works with user commands loaded. Under lean, gardener does the
+lookup itself and puts the command's text in the prompt in place of that
+line:
+
+- **Where it looks**, in Claude Code's order: `~/.claude/skills/<name>/SKILL.md`,
+  `~/.claude/commands/<name>.md`, then the clone's own
+  `.claude/skills/<name>/SKILL.md` and `.claude/commands/<name>.md`.
+  A symlink is followed; a broken one counts as missing.
+- **What it sends**: the file without its YAML frontmatter (`description`,
+  `disable-model-invocation`, `allowed-tools`, `model` and the like only
+  mean something to Claude Code's own command loader, so a command's
+  `allowed-tools` grants nothing here), with `$ARGUMENTS`/`$ARGUMENTS[n]`
+  substituted (empty: gardener passes none) and, for a skill,
+  `${CLAUDE_SKILL_DIR}` set. A shell injection in the command text
+  (an exclamation mark before a backticked command) is left as text, never
+  run. A command marked `disable-model-invocation: true` is inlined like
+  any other.
+- **How it's sent**: on stdin (`claude -p` with no prompt argument). A
+  dev-loop runs past 100 KB, close to Linux's 128 KiB limit on one
+  command-line argument. Every other prompt stays on the command line.
+- **When it's missing**: the run is not started. gardener fails it with
+  `cannot inline the prompt's command: /<name> not found (looked in: ...)`,
+  naming each path, and the `GARDENER_CLAUDE_LEAN=0` opt-out. `tend`
+  already runs `create-dev-loop` first when the dev-loop is missing, and
+  counts a user skill (`~/.claude/skills/<slug>-dev-loop/SKILL.md`) as
+  present as well as a user command.
+
+`GARDENER_CLAUDE_LEAN=0` restores the old behaviour for these modes too:
+user settings load, the prompt carries the bare `/<name>` line on the
+command line, and the run fetches its instructions through the `Skill` tool.
+
+Measured with Claude Code 2.1.337 against a localhost stand-in for the
+Messages API (`ANTHROPIC_BASE_URL` pointed at a server that records each
+request body and answers "ok"), from a clone under `$HOME/.cache`, logged
+in with OAuth, on a machine with a ~2.5 KB user CLAUDE.md and a few dozen
+user skills. Characters are the `system` + `tools` + `messages` of the
+first request; tokens are characters / 4:
+
+| Mode | Before | Lean | Saved per turn |
+|---|---|---|---|
+| report | 24,427 | 19,619 | 4,808 chars (~1,200 tokens, 20%) |
+| implement | 25,179 | 20,375 | 4,804 chars (~1,200 tokens, 19%) |
+| file-issue | 23,506 | 18,702 | 4,804 chars (~1,200 tokens, 20%) |
+| create-dev-loop | 24,171 | 19,367 | 4,804 chars (~1,200 tokens, 20%) |
+| tend | 47,006 | 23,957 | 23,049 chars (~5,800 tokens, 49%) |
+
+How much it saves depends on the machine: a bigger user CLAUDE.md or more
+installed skills saves more. Every request in the lean runs still carried
+the OAuth bearer token, and every run answered. (These rows used a one-line
+test prompt, before `tend` and `create-dev-loop` had their commands inlined.)
+
+With the real `tend` prompt and a 58 KB dev-loop, the same setup (the
+stand-in answered the first request with the `Skill` call a run used to
+make, so the old profiles' second request is where the run first has its
+instructions):
+
+| Profile | First request | Request with the dev-loop loaded | Requests to get there |
+|---|---|---|---|
+| Lean off | 51,906 | 111,315 | 2 |
+| Lean, user settings kept (before) | 28,577 | 87,986 | 2 |
+| Lean, command inlined (now) | 86,695 | 86,695 | 1 |
+
+The first request grows because the instructions now arrive in it, not on
+turn two; the context every later turn resends is 1,291 chars smaller than
+before (24,620 smaller than lean off), and the `Skill` round trip is gone.
+`Skill(code-review)` still ran (measured the same way). `create-dev-loop`'s
+first request went from 24,354 to 111,500 chars for the same reason: an
+85 KB command that the run, which has no `Skill` tool, previously had no
+way to load other than reading the file itself.
 
 ## The command contract
 

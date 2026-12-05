@@ -122,9 +122,19 @@ default branch` wrapper the network class always arrives inside is
 deliberately *not* enough to classify on its own, that the retry stops as
 soon as auth recovers and gives up once the backoff is exhausted, and that a
 usage limit is flagged blocked but never retried), always with `sleep_fn`
-injected so no test actually sleeps. Every mode with `Bash` but not the
-merge pattern gets the `gh pr merge` deny rule, and a merge-eligible `tend`
-doesn't; `tests/test_state.py`
+injected so no test actually sleeps. The lean profile is covered too:
+tool scoping (`--tools`, `--permission-mode`, `--allowedTools`,
+`--disallowedTools`) is identical with it on and off for every mode, and
+every mode gets `--setting-sources project,local` (a lean `tend` argv
+never names the `user` source, merge-eligible or not), every mode but
+`tend` gets `--disable-slash-commands` (it would take away `tend`'s
+`Skill(code-review)`), a lean `tend`/`create-dev-loop` prompt has its
+`/<command>` line inlined and goes on stdin while lean off sends the old
+argv, a missing command is a `DispatchError` naming every place looked in
+and the `GARDENER_CLAUDE_LEAN=0` opt-out, the `--settings` JSON
+turns auto-memory off and excludes only CLAUDE.md files outside the clone,
+`GARDENER_CLAUDE_LEAN` defaults on and rejects unknown values; every mode
+with `Bash` but not the merge pattern gets the `gh pr merge` deny rule; `tests/test_state.py`
 also pins the `GARDENER_STATE_DIR` contract across every module that
 resolves it — `state.py`, `garden.py`, `merge_allowlist.py`,
 `overnight.py`, `notify.py`, `run_log.py`, `repo_lock.py`, and
@@ -520,7 +530,15 @@ raising `ValueError`, and the atomic save's sibling `.tmp` file not left
 behind; `tests/test_dev_loop.py` covers `slugify_repo_name`/`skill_slug`
 (lowercasing, collapsing non-alphanumeric runs, stripping edge separators,
 and a name with nothing left raising), `has_dev_loop_skill` against a tmp
-commands dir (a broken symlink reads as absent), `step6_unreachable` in
+commands dir (a broken symlink reads as absent; a user skill counts),
+the command resolver behind lean inlining (`find_command`'s user skill >
+user command > project skill > project command order, `render_command`
+stripping frontmatter including an overlay's `disable-model-invocation`,
+CRLF/BOM, unclosed frontmatter left alone, `$ARGUMENTS`/`$ARGUMENTS[n]`,
+`${CLAUDE_SKILL_DIR}`, shell injections left as text; `inline_command`
+replacing only the command line, ignoring paths like `/usr/bin`, naming
+every location when a command is missing, and working on both real prompt
+builders' output), `step6_unreachable` in
 both directions — false against the real `MODE_SPECS[Mode.CREATE_DEV_LOOP]`,
 true once `Bash(gh repo create *)` is withdrawn from a patched copy — and
 the two prompt builders: the create-dev-loop prompt naming the exact slug,

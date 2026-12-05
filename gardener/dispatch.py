@@ -319,7 +319,61 @@ pre-approve merges in every dispatched run, allow-list or not. So every
 spec that has `Bash` but not `MERGE_ALLOWED_TOOL` is also given
 `--disallowedTools "Bash(gh pr merge *)"` (`_build_invocation`): a deny
 rule beats any allow rule (confirmed the same way: the user-allowed
-`touch` was denied once it was also in `--disallowedTools`).
+`touch` was denied once it was also in `--disallowedTools`). The lean
+profile below drops user settings entirely, so with it on no user allow
+rule reaches any run; the deny rule stays as defence in depth, and for
+`GARDENER_CLAUDE_LEAN=0`.
+
+## Lean opening request (`GARDENER_CLAUDE_LEAN`, on by default)
+
+Every turn of a dispatched run resends its whole opening context, so what
+Claude Code loads before the prompt is paid for on every turn. By default,
+`_lean_args` trims what a gardener run never needs. Measured against a
+localhost stand-in for the Messages API (recording request bodies, with
+`ANTHROPIC_BASE_URL` pointed at it), Claude Code 2.1.337:
+
+- `--setting-sources project,local` (every mode) stops loading the
+  operator's user settings: their CLAUDE.md, user-level hooks and
+  permission rules (allow and deny), `model` and `env`, and their
+  skills/commands. The target clone's own CLAUDE.md and
+  `.claude/settings.json` still load. Login is unaffected: credentials are
+  not a setting source (confirmed: an OAuth bearer token was still sent).
+- `--disable-slash-commands` (every mode without the `Skill` tool, so all
+  but `tend`) — no skill or command can be expanded, so a prompt that
+  happens to start with `/` can't pull a command in. It also removes the
+  `Skill` tool and the built-in skills with it (measured: `tend`'s request
+  lost `Skill` and its `code-review` listing), so `tend` doesn't get it:
+  with user settings dropped its listing holds only Claude Code's
+  built-in skills and the clone's own, and `Skill(code-review)` is still
+  the only one pre-approved.
+- `tend` and `create-dev-loop` (`COMMAND_MODES`) name a
+  `/<slug>-dev-loop`/`/create-dev-loop` command on a line of their prompt.
+  Claude Code never expanded that line (it only expands a prompt that
+  starts with `/`; measured: the command text was absent from the
+  request), and runs loaded it through the `Skill` tool instead, which
+  needs user commands loaded. So `_build_invocation` resolves the command
+  itself and inlines its text (`dev_loop.inline_command`), and a command
+  that can't be found is a DispatchError rather than a run without
+  instructions.
+- `--settings` with `autoMemoryEnabled: false` (every mode) drops the
+  auto-memory instructions from the system prompt (~2,100 chars), and
+  `claudeMdExcludes` naming every CLAUDE.md above the clone plus the user
+  one (every mode) — Claude Code walks up from the working directory, so a
+  clone under `$HOME` otherwise loads `~/.claude/CLAUDE.md` as if it were
+  the project's.
+- `skillListingMaxDescChars: 1` (every mode) cuts the skill listing to
+  names only (`- code-review: …`); for `tend`, whose session has the
+  `Skill` tool, that listing was ~11,700 of its ~20,500-char system
+  message before user settings were dropped too. The only skill a run may
+  call is `Skill(code-review)`, which `tend`'s preamble names.
+- MCP: `--strict-mcp-config` was already passed for every mode; adding an
+  explicit empty `--mcp-config` measured byte-identical, so it is not
+  added.
+- `--bare` is not used: it never reads OAuth credentials, so a
+  subscription login would stop working.
+
+`GARDENER_CLAUDE_LEAN=0` restores the exact argv from before this existed.
+docs/HARNESSES.md has the measured sizes.
 
 ## Live transcript visibility
 
@@ -817,6 +871,81 @@ def _check_permission_mode(spec: ModeSpec) -> None:
         raise DispatchError(f"unrecognized permission mode: {spec.permission_mode}")
 
 
+#: CLAUDE.md-style files Claude Code loads from each directory it walks up
+#: through, relative to that directory (`claudeMdExcludes` takes globs).
+MEMORY_FILE_PATTERNS = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules/**")
+
+
+def _outside_memory_files(cwd: Path, home: Optional[Path] = None) -> list[str]:
+    """`claudeMdExcludes` entries for every CLAUDE.md that isn't the
+    clone's own: each ancestor directory of `cwd`, plus the user one under
+    `home` (a clone outside `$HOME` would otherwise still load it). The
+    clone's own files and `--add-dir` directories are left alone."""
+    home = Path.home() if home is None else home
+    cwd = Path(cwd).absolute()
+    dirs = []
+    for base in (cwd, Path(os.path.realpath(cwd))):
+        dirs.extend(p for p in base.parents if p not in dirs)
+    out = []
+    for d in dirs:
+        out.extend(str(d / pattern) for pattern in MEMORY_FILE_PATTERNS)
+    for path in (home / ".claude" / "CLAUDE.md", home / ".claude" / "rules" / "**"):
+        if str(path) not in out:
+            out.append(str(path))
+    return out
+
+
+#: Modes whose prompt names a `/<command>` that the lean profile inlines
+#: (module docstring, "Lean opening request"; `dev_loop.inline_command`).
+COMMAND_MODES = frozenset({Mode.TEND, Mode.CREATE_DEV_LOOP})
+
+
+def _inline_command(prompt: str, cwd: Optional[Path]) -> str:
+    """The prompt with its `/<command>` line replaced by the command's
+    text, or DispatchError when it can't be found: with user settings
+    dropped, nothing else would resolve it."""
+    from gardener import dev_loop  # dev_loop imports this module
+
+    try:
+        return dev_loop.inline_command(prompt, cwd)
+    except dev_loop.CommandNotFoundError as e:
+        raise DispatchError(
+            f"cannot inline the prompt's command: {e}. Create it, or set {LEAN_ENV}=0 "
+            "to let Claude Code resolve it with user settings loaded"
+        ) from None
+
+
+def _prepare_prompt(mode: Mode, prompt: str, cwd: Optional[Path], lean: bool) -> tuple[str, bool]:
+    """The prompt to send, and whether it goes on stdin. Under lean, a
+    `COMMAND_MODES` prompt gets its command inlined, and goes on stdin: an
+    inlined dev-loop runs past 100 KB, near Linux's 128 KiB limit on a
+    single argument (`MAX_ARG_STRLEN`), beyond which exec fails outright.
+    Every other prompt stays on the command line, as before."""
+    if lean and mode in COMMAND_MODES:
+        return _inline_command(prompt, cwd), True
+    return prompt, False
+
+
+def _lean_args(spec: ModeSpec, cwd: Optional[Path]) -> list[str]:
+    """The lean opening-request flags (module docstring, "Lean opening
+    request"). None of them touches tool scoping: `--tools`,
+    `--permission-mode` and `--allowedTools` are built exactly as without
+    them, and dropping user settings can only remove allow rules."""
+    args = ["--setting-sources", "project,local"]
+    # It also removes the Skill tool, and with it the built-in
+    # `code-review` skill that `tend` (the one mode with Skill) may call.
+    if "Skill" not in spec.tools:
+        args.append("--disable-slash-commands")
+    # Names-only skill listing: a run may only call `Skill(code-review)`
+    # (the one pre-approved skill), so every other description is dead
+    # weight resent on every turn.
+    settings: dict = {"autoMemoryEnabled": False, "skillListingMaxDescChars": 1}
+    if cwd is not None:
+        settings["claudeMdExcludes"] = _outside_memory_files(cwd)
+    args += ["--settings", json.dumps(settings, separators=(",", ":"))]
+    return args
+
+
 def _build_invocation(
     mode: Mode,
     prompt: str,
@@ -824,7 +953,13 @@ def _build_invocation(
     model: Optional[str] = None,
     mode_spec: Optional[ModeSpec] = None,
     claude_bin: str = CLAUDE_BIN,
+    lean: bool = False,
+    cwd: Optional[Path] = None,
+    prompt_on_stdin: bool = False,
 ) -> list[str]:
+    """The `claude` argv for one dispatch. With `prompt_on_stdin` the
+    prompt is left out (bare `-p`) and the caller sends it on stdin instead
+    (`_prepare_prompt`)."""
     spec = mode_spec if mode_spec is not None else MODE_SPECS[mode]
     _check_permission_mode(spec)
 
@@ -836,7 +971,7 @@ def _build_invocation(
     # stdin or as a prompt argument") before this ordering was fixed.
     argv = [
         claude_bin,
-        "-p", prompt,
+        *(["-p"] if prompt_on_stdin else ["-p", prompt]),
         "--output-format", "json",
         "--permission-mode", spec.permission_mode,
         "--tools", ",".join(spec.tools),
@@ -849,6 +984,8 @@ def _build_invocation(
     # "Merge allow-list"); a deny rule beats any allow rule.
     if "Bash" in spec.tools and MERGE_ALLOWED_TOOL not in spec.allowed_tools:
         argv += ["--disallowedTools", MERGE_ALLOWED_TOOL]
+    if lean:
+        argv += _lean_args(spec, cwd)
     for d in add_dirs:
         argv += ["--add-dir", str(d)]
     if model:
@@ -868,6 +1005,7 @@ def run_claude(
     sleep_fn=time.sleep,
     claude_bin: str = CLAUDE_BIN,
     endpoint: Optional[AnthropicEndpoint] = None,
+    lean: bool = False,
 ) -> DispatchResult:
     """Dispatch one headless `claude -p` run and block until it finishes,
     retrying a limited number of times if — and only if — the run failed
@@ -911,7 +1049,7 @@ def run_claude(
     for attempt in range(attempts):
         result = _run_claude_once(
             mode, prompt, cwd, add_dirs=add_dirs, model=model, timeout=timeout, mode_spec=mode_spec,
-            claude_bin=claude_bin, endpoint=endpoint,
+            claude_bin=claude_bin, endpoint=endpoint, lean=lean,
         )
         if result.auth_failed and endpoint is not None:
             return endpoint_key_rejected(result, endpoint)
@@ -1056,6 +1194,7 @@ def _run_claude_once(
     mode_spec: Optional[ModeSpec] = None,
     claude_bin: str = CLAUDE_BIN,
     endpoint: Optional[AnthropicEndpoint] = None,
+    lean: bool = False,
 ) -> DispatchResult:
     """One single `claude -p` invocation, with no retry — `run_claude`'s
     body before auth retries were added, unchanged apart from setting
@@ -1068,8 +1207,10 @@ def _run_claude_once(
     if mode_spec is None and mode not in MODE_SPECS:
         raise DispatchError(f"unknown mode: {mode} (no mode_spec given and no fixed entry)")
 
+    prompt, prompt_on_stdin = _prepare_prompt(mode, prompt, cwd, lean)
     argv = _build_invocation(
-        mode, prompt, add_dirs or [], model=model, mode_spec=mode_spec, claude_bin=claude_bin
+        mode, prompt, add_dirs or [], model=model, mode_spec=mode_spec, claude_bin=claude_bin,
+        lean=lean, cwd=cwd, prompt_on_stdin=prompt_on_stdin,
     )
     # An Anthropic-compatible endpoint (`endpoint.py`) is reached through the
     # child's environment only: its key is read from the variable it names
@@ -1094,7 +1235,10 @@ def _run_claude_once(
         # In its own process group, so a timeout also kills what `claude`
         # started (a tend's builds and test runs), not just `claude` itself
         # (gardener#187; see `_run_in_process_group`).
-        proc = _run_in_process_group(argv, cwd=str(cwd), timeout=timeout, **spawn_env)
+        proc = _run_in_process_group(
+            argv, input=prompt if prompt_on_stdin else None, cwd=str(cwd), timeout=timeout,
+            **spawn_env,
+        )
     except subprocess.TimeoutExpired as e:
         duration_ms = int((time.monotonic() - start) * 1000)
         return DispatchResult(
@@ -1193,6 +1337,10 @@ CREATE_DEV_LOOP_TIMEOUT_ENV = "GARDENER_CREATE_DEV_LOOP_TIMEOUT"  # CREATE_DEV_L
 # wins), and handed to a `command` harness under the same name.
 MODEL_ENV = "GARDENER_HARNESS_MODEL"
 
+# The lean opening-request profile for the claude-code harness (module
+# docstring, "Lean opening request"). On unless set to 0/false/off.
+LEAN_ENV = "GARDENER_CLAUDE_LEAN"
+
 # What a `command` harness receives besides the prompt on stdin.
 MODE_ENV = "GARDENER_HARNESS_MODE"
 SPEC_ENV = "GARDENER_HARNESS_SPEC"
@@ -1221,6 +1369,7 @@ class HarnessConfig:
     align_timeout: int = DEFAULT_TIMEOUT_SECONDS
     tend_timeout: int = TEND_DEFAULT_TIMEOUT_SECONDS
     create_dev_loop_timeout: int = CREATE_DEV_LOOP_TIMEOUT_SECONDS
+    lean: bool = True
 
     def timeout_for(self, mode: Mode) -> int:
         if mode is Mode.TEND:
@@ -1282,7 +1431,18 @@ def load_harness_config(env=None, config_path: Optional[Path] = None) -> Harness
             raise DispatchError(f"{name}={raw!r} must be a positive whole number of seconds")
         return value
 
+    def flag(name: str, default: bool) -> bool:
+        raw = setting(name).lower()
+        if not raw:
+            return default
+        if raw in _TRUE:
+            return True
+        if raw in _FALSE:
+            return False
+        raise DispatchError(f"{name}={raw!r} must be on or off (1/0, true/false)")
+
     common = dict(
+        lean=flag(LEAN_ENV, True),
         claude_bin=setting(CLAUDE_BIN_ENV) or CLAUDE_BIN,
         model=setting(MODEL_ENV) or None,
         align_timeout=timeout(ALIGN_TIMEOUT_ENV, DEFAULT_TIMEOUT_SECONDS),
@@ -1408,7 +1568,7 @@ def run_agent(
     if config.harness is Harness.CLAUDE_CODE:
         return run_claude(
             mode, prompt, cwd, add_dirs=add_dirs, model=model, timeout=timeout, mode_spec=mode_spec,
-            claude_bin=config.claude_bin,
+            claude_bin=config.claude_bin, lean=config.lean,
             **({"endpoint": config.endpoint} if config.endpoint is not None else {}),
         )
     return run_command_harness(
