@@ -44,6 +44,13 @@ Checks needing the network go through `gh` and degrade to
 useful on a phone with no signal — the device this runs on most. Pass
 `offline=True` to skip them outright.
 
+The rename check asks GitHub about every garden and allow-list entry, one
+`gh repo view` each (just under a second apiece). Done one after another
+over a real garden plus allow-list (275 entries, mostly the same repos on
+both lists) that was several silent minutes, long enough to read as hung.
+So each distinct name is resolved once, `GH_WORKERS` at a time
+(`resolve_repo_names`), and both lists' findings read from that.
+
 Every subprocess call goes through the injectable `run_fn` (same pattern
 as `selfupdate.py`'s), so all of this is unit-testable with no real git
 checkout, no network, and no `gh` — see `tests/test_doctor.py`.
@@ -54,6 +61,7 @@ import json
 import os
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -70,6 +78,10 @@ GIT_TIMEOUT_SECONDS = 30
 #: `gh repo view` reaches the network; give it the same headroom
 #: `cli.py`'s own `gh` helpers use.
 GH_TIMEOUT_SECONDS = 30
+
+#: How many `gh repo view` calls the rename check runs at once. Each is one
+#: small REST read, well inside GitHub's rate limits even for a few hundred.
+GH_WORKERS = 8
 
 #: External CLIs gardener shells out to, and what breaks without each.
 REQUIRED_CLIS = {
@@ -421,11 +433,26 @@ def check_cache_clones(
     return findings
 
 
+def resolve_repo_names(
+    repos: list[str], run_fn: RunFn = _default_run, workers: int = GH_WORKERS
+) -> dict[str, Optional[str]]:
+    """`canonical_repo_name` for each distinct entry of `repos`, `workers`
+    at a time. Never raises: `canonical_repo_name` already turns every
+    failure into None."""
+    unique = list(dict.fromkeys(repos))
+    if not unique:
+        return {}
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(unique)))) as pool:
+        names = pool.map(lambda repo: canonical_repo_name(repo, run_fn=run_fn), unique)
+        return dict(zip(unique, names))
+
+
 def check_repo_names(
     repos: list[str],
     source: str,
     run_fn: RunFn = _default_run,
     offline: bool = False,
+    resolved: Optional[dict[str, Optional[str]]] = None,
 ) -> list[Finding]:
     """Every configured repo name still resolves to itself on GitHub.
 
@@ -435,13 +462,18 @@ def check_repo_names(
     refreshed, and clearing the cache appears to fix it for exactly one
     run. A name that doesn't resolve at all is reported as SKIPPED, not as
     an error — offline, rate-limited, and deleted are the same answer from
-    here."""
+    here.
+
+    `resolved` is `resolve_repo_names`' answer when the caller already has
+    it (`run_checks` asks once for both lists); otherwise it is fetched here."""
     if offline:
         return [Finding("repo-name", Severity.SKIPPED, f"{source}: skipped (--offline)")]
+    if resolved is None or any(repo not in resolved for repo in repos):
+        resolved = resolve_repo_names(repos, run_fn=run_fn)
     findings = []
     unresolved = []
     for repo in repos:
-        canonical = canonical_repo_name(repo, run_fn=run_fn)
+        canonical = resolved.get(repo)
         if canonical is None:
             unresolved.append(repo)
         elif canonical != repo:
@@ -491,8 +523,13 @@ def run_checks(
     findings.extend(check_gh_auth(run_fn=run_fn, offline=offline))
     findings.extend(check_state_dir(state_dir))
     findings.extend(check_cache_clones(cache_dir, run_fn=run_fn, locked_fn=locked_fn))
-    findings.extend(check_repo_names(garden_repos, "garden", run_fn=run_fn, offline=offline))
+    resolved = None if offline else resolve_repo_names(garden_repos + allowlist_repos, run_fn=run_fn)
     findings.extend(
-        check_repo_names(allowlist_repos, "allowlist", run_fn=run_fn, offline=offline)
+        check_repo_names(garden_repos, "garden", run_fn=run_fn, offline=offline, resolved=resolved)
+    )
+    findings.extend(
+        check_repo_names(
+            allowlist_repos, "allowlist", run_fn=run_fn, offline=offline, resolved=resolved
+        )
     )
     return Report(findings)

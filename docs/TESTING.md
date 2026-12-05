@@ -796,7 +796,10 @@ the message, `.git` file or directory, at any depth) and the two "don't cry wolf
 unresolvable repo is SKIPPED rather than reported as renamed, because
 offline/rate-limited/deleted are the same answer from `gh`; and a repo whose
 per-repo lock is currently held is skipped without shelling out to git at
-all, so an in-flight tend's legitimately-dirty clone is never a finding).
+all, so an in-flight tend's legitimately-dirty clone is never a finding),
+and that the rename check asks `gh` once per distinct name across both
+lists, with calls in flight at the same time (a two-party barrier in the fake
+`gh`), while findings keep each list's order.
 `tests/test_repo_lock.py` additionally covers `is_repo_locked`, the
 read-only probe that makes that last rule work — including that probing a
 never-dispatched repo doesn't create the lock file, since a read-only

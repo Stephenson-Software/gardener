@@ -11,6 +11,7 @@ probes; here it's always injected."""
 import json
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -368,6 +369,32 @@ class TestRepoNames(unittest.TestCase):
         self.assertEqual(run.calls, [])
 
 
+    def test_findings_keep_the_lists_order(self):
+        run = self._gh({"a/one": "a/uno", "b/two": "b/two", "c/three": "c/tres"})
+        findings = doctor.check_repo_names(["a/one", "b/two", "c/three"], "garden", run_fn=run)
+        self.assertEqual([f.repo for f in findings], ["a/one", "c/three"])
+
+    def test_names_are_resolved_concurrently(self):
+        # A real garden plus allow-list was a few hundred sequential
+        # `gh repo view` calls: minutes with no output. Both calls must be
+        # in flight at once to get past the barrier.
+        barrier = threading.Barrier(2, timeout=10)
+
+        def respond(argv):
+            barrier.wait()
+            return _completed(stdout=json.dumps({"nameWithOwner": argv[3]}))
+
+        run = FakeRun({("gh", "repo"): respond})
+        findings = doctor.check_repo_names(["a/b", "c/d"], "garden", run_fn=run)
+        self.assertEqual([f.severity for f in findings], [Severity.OK])
+
+    def test_resolve_asks_once_per_distinct_name(self):
+        run = self._gh({"a/b": "a/b"})
+        self.assertEqual(doctor.resolve_repo_names(["a/b", "a/b"], run_fn=run), {"a/b": "a/b"})
+        self.assertEqual(len(run.calls), 1)
+        self.assertEqual(doctor.resolve_repo_names([], run_fn=run), {})
+
+
 class TestCanonicalRepoName(unittest.TestCase):
     def test_malformed_json_is_none_not_a_crash(self):
         run = FakeRun({("gh", "repo"): _completed(stdout="not json")})
@@ -379,6 +406,30 @@ class TestCanonicalRepoName(unittest.TestCase):
 
 
 class TestRunChecks(unittest.TestCase):
+    def test_a_repo_on_both_lists_is_looked_up_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = FakeRun({
+                ("gh", "auth"): _completed(),
+                ("gh", "repo"): lambda argv: _completed(
+                    stdout=json.dumps({"nameWithOwner": {"o/old": "o/new"}.get(argv[3], argv[3])})
+                ),
+            })
+            report = doctor.run_checks(
+                cache_dir=root / "repos",
+                state_dir=root / "state",
+                garden_repos=["o/a", "o/old"],
+                allowlist_repos=["o/old", "o/a", "o/b"],
+                run_fn=run,
+                which_fn=lambda name: "/usr/bin/" + name,
+                locked_fn=_never_locked,
+            )
+        looked_up = sorted(argv[3] for argv in run.calls if argv[:2] == ["gh", "repo"])
+        self.assertEqual(looked_up, ["o/a", "o/b", "o/old"])
+        renamed = [f for f in report.findings if f.check == "repo-name" and f.severity is Severity.ERROR]
+        self.assertEqual(len(renamed), 2)
+        self.assertEqual({f.fix.split()[1] for f in renamed}, {"garden", "allowlist"})
+
     def test_composes_every_check_and_stays_offline_when_asked(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

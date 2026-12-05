@@ -367,7 +367,9 @@ specific incident behind each. The two that matter most:
   rename redirect and writes the *canonical* URL as `origin`, so the fresh
   clone works — and then the next refresh trips the origin check and fails
   again. Only asking GitHub for each configured entry's current
-  `nameWithOwner` surfaces this before it wastes another night.
+  `nameWithOwner` surfaces this before it wastes another night. That is
+  one `gh repo view` per distinct entry, 8 at a time; `--offline` skips
+  them.
 
 **`doctor` never repairs anything.** Each finding carries the exact
 command to run instead. That's deliberate: the remediations these findings
