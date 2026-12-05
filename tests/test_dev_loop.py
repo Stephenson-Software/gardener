@@ -192,6 +192,10 @@ class TestInlineCommand(_CommandDirs):
         self.assertIn("# foo body", dev_loop.inline_command(tend, self.clone))
         self.assertIn("# create body", dev_loop.inline_command(create, self.clone))
         self.assertTrue(dev_loop.inline_command(tend, self.clone).startswith(dev_loop.HEADLESS_SAFETY_PREAMBLE))
+        # The lean profile keeps the whole preamble, the build-cache note
+        # (issue #100) included, in both modes.
+        self.assertIn("~/.m2", dev_loop.inline_command(tend, self.clone))
+        self.assertIn("~/.m2", dev_loop.inline_command(create, self.clone))
 
 
 class TestStep6Unreachable(unittest.TestCase):
@@ -261,6 +265,20 @@ class TestPromptBuilding(unittest.TestCase):
         self.assertIn("AskUserQuestion", prompt)
         self.assertIn("DECISION NEEDED", prompt)
         self.assertIn("/name-dev-loop", prompt)
+
+    def test_preamble_says_build_caches_are_reachable_only_through_the_build_tool(self):
+        # Issue #100: a Java tend spent turns on `Read` calls under ~/.m2
+        # that `--add-dir` scoping denies. The preamble says so up front,
+        # without widening scope and without naming a build command, which
+        # only tend's allow-list grants (the preamble is shared with
+        # create-dev-loop).
+        text = " ".join(dev_loop.HEADLESS_SAFETY_PREAMBLE.split())
+        self.assertIn("`~/.m2`, `~/.gradle`", text)
+        self.assertIn("can be read only through the build tool itself", text)
+        self.assertIn("so do not spend turns discovering that", text)
+        for command in ("mvn", "gradlew"):
+            self.assertNotIn(command, dev_loop.HEADLESS_SAFETY_PREAMBLE)
+            self.assertFalse(any(command in t for t in MODE_SPECS[Mode.CREATE_DEV_LOOP].allowed_tools))
 
     def test_tend_prompt_forbids_merge_when_not_eligible(self):
         prompt = dev_loop.build_tend_prompt("owner/name", "name-dev-loop", Path("/tmp/t"), "main", False)

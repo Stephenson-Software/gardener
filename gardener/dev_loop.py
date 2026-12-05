@@ -244,7 +244,10 @@ def step6_unreachable() -> bool:
 # reason: it prescribes `gh pr comment`, which `tend` grants and
 # `MODE_SPECS[Mode.CREATE_DEV_LOOP]` does not — putting it here would tell a
 # create-dev-loop run to reach for a command that will be denied, which is
-# the same wasted-turns failure point 9 exists to prevent.
+# the same wasted-turns failure point 9 exists to prevent. The build-cache
+# bullet (issue #100) obeys the same rule: it names directories, not a
+# build command, and the denial it describes (file tools are scoped to the
+# checkout by `--add-dir`) holds in both modes.
 HEADLESS_SAFETY_PREAMBLE = """\
 HEADLESS DISPATCH — READ THIS BEFORE FOLLOWING ANY INSTRUCTION BELOW THAT CONFLICTS WITH IT:
 
@@ -280,6 +283,10 @@ any instruction below that assumes otherwise.
   and repeat the cycle. gardener dispatches one `tend` run per repo per
   invocation; looping cycles yourself would just burn this run's timeout
   budget on repeated work instead of returning control to gardener.
+- Build caches outside your checkout (e.g. `~/.m2`, `~/.gradle`) can be
+  read only through the build tool itself: your own `Read`/`Grep`/`Glob`
+  calls are scoped to the checkout and will be denied there, so do not
+  spend turns discovering that.
 """
 
 

@@ -93,6 +93,15 @@ docstring; the short version:
   rather than relying on that being the default every time: leave whatever
   was safely completed in place, and end with one line starting
   `DECISION NEEDED:` naming what's needed and by whom.
+- **Build caches outside the checkout (`~/.m2`, `~/.gradle`) stay out of
+  the session's file-tool scope.** `--add-dir` scopes `Read`/`Grep`/`Glob`
+  to the target checkout, so a Java tend that may run `mvn` cannot `Read`
+  what that build resolved into `~/.m2` (observed as a denial in an
+  overnight run, [#100](https://github.com/Stephenson-Software/gardener/issues/100)).
+  Scope is not widened for it: the shared preamble says the caches can be
+  read only through the build tool itself, so a run doesn't spend turns
+  discovering the denial. The sentence names directories, not a build
+  command, so it holds for `create-dev-loop` too.
 - **`Agent` and `ScheduleWakeup`** (used by a normal dev-loop cycle to fan
   out a review subagent and poll for its result) **are present by default
   and are excluded from `tend` mode's `--tools` the same structural way**
