@@ -815,6 +815,26 @@ def tend_mode_spec(allow_merge_eligible: bool) -> ModeSpec:
     )
 
 
+# `gardener eval`'s edit tasks (provider_eval.py) dispatch as Mode.TEND, so a
+# `command` provider needs the same unscoped opt-in a real tend does, but
+# with this spec instead of `tend_mode_spec()`: a strict subset of
+# TEND_BASE_ALLOWED_TOOLS with no `gh` verb and no Skill at all. An eval
+# runs in a throwaway local repo with no remote, so nothing it is asked to
+# do needs GitHub; withholding it keeps a confused run from reaching the
+# operator's account. `tests/test_provider_eval.py` asserts the subset.
+EVAL_EDIT_SPEC = ModeSpec(
+    tools=("Read", "Grep", "Glob", "Edit", "Write", "Bash"),
+    permission_mode="default",
+    allowed_tools=(
+        "Edit",
+        "Write",
+        "Bash(git *)",
+        "Bash(python3 *)",
+        "Bash(python *)",
+    ),
+)
+
+
 class DispatchError(RuntimeError):
     pass
 

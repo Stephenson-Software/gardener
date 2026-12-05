@@ -69,6 +69,33 @@ description or error. A rejected key (Claude Code's verbatim wording for each
 the variable; the subscription still retries the same failure with its
 backoff, and an ordinary endpoint failure is left as it was.
 
+`tests/test_provider_eval.py` covers `gardener eval` (`provider_eval.py`,
+[EVAL.md](EVAL.md)). No test calls a model: each agent run is a fake runner
+passed to `run_eval`, or a patched `dispatch.run_agent` under the
+production `DispatchRunner`, so every task still goes through the real
+`RoutingService` (readiness, health, budget, slots). The fakes solve tasks
+by editing the sandbox, which also checks the fixtures themselves: both
+edit fixtures fail as shipped and pass with the reference fix inside their
+scope and line budget, the report's expected answers are computed from the
+fixture's own files, and each fixture profiles at its tier under the
+default and a custom `tier_tokens`. Grading: a correct provider passes all
+three and earns `report`/`tend` at M; a wrong answer, a missing or
+malformed `GARDENER_EVAL` line, a report that writes, an edit to `tests/`,
+a misreported `files_changed`, failing unit tests, an oversized diff, a
+write beside the repo, a failed or timed-out run each fail with a reason
+and stop the eval; a blocked run is `inconclusive`; an M failure caps the
+tier at S. Routing: the eval config lifts `modes`/`max_tier` and
+escalation for one provider without touching the original, the provider's
+own harness config is used, a `command` provider without the `tend`
+opt-in has its edits `skipped`, an exhausted budget skips without
+spawning, and a tier mismatch is `skipped`. `EVAL_EDIT_SPEC` is a strict
+subset of `tend_mode_spec(False)` with no `gh` or Skill. The evidence file's
+path and keys, and the printed suggestion. The CLI: a `subscription`
+provider is refused without `--spend-quota` (no run, no file), runs with
+it, a `free` one needs no flag, `routing.json` is byte-identical
+afterwards, partial evidence exits 1, unknown providers, a missing routing
+file and a non-empty `--keep` exit 2, and a paused health probe skips.
+
 `tests/test_routing_wiring.py` covers routing wired into gardener, with
 `_run_in_process_group` (or `run_agent`/`run_claude`) mocked and the health
 check patched. `run_agent`: with a repo but no routing file the dispatched

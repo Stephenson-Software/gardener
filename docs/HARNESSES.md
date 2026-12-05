@@ -304,8 +304,8 @@ The routing file is `routing.json` in the state directory
 | `local` | `true` if it runs on hardware you control (default `false`). A `local_only` repo only ever goes to these. Must be a JSON `true`/`false`: a string such as `"false"` is rejected, not read as true |
 | `concurrency` | Most simultaneous runs this provider gets from one gardener process (default 1; a positive whole number) |
 | `context_tokens` | Its context window (default 200000; a positive whole number). It's skipped for a repo whose estimated size is over `context_multiple` (default 8) times this. An `anthropic-endpoint` provider also hands it to Claude Code as `CLAUDE_CODE_MAX_CONTEXT_TOKENS` |
-| `modes` | Modes it's trusted with (`*` for all). Set from evidence, such as a capability eval run against the provider |
-| `max_tier` | Largest repo tier it's trusted with: `S`, `M` or `L` (default) |
+| `modes` | Modes it's trusted with (`*` for all). Set from evidence: `gardener eval <provider>` ([EVAL.md](EVAL.md)) runs graded tasks against it and prints what they support |
+| `max_tier` | Largest repo tier it's trusted with: `S`, `M` or `L` (default). `gardener eval` gives evidence for S and M |
 | `health_url` | Optional. Probed before each run (3 s). Unreachable, `{"ok": false}` or `{"paused": true}` skips it |
 | `rules` | First rule matching (mode, tier) gives the ordered provider list. A rule's `modes` and `tiers` default to `["*"]`. A run no rule (or repo override) matches is refused |
 | `repos.<owner/name>` | `tier` (override the profile), `providers` (pin a list), `local_only` (`true`/`false`) |
@@ -394,6 +394,16 @@ without routing ([USAGE.md's "Spending limits"](USAGE.md#spending-limits)).
 
 `gardener route --repo owner/name [--mode report]` explains a decision
 without dispatching anything (see [USAGE.md](USAGE.md#provider-routing)).
+
+### Evidence for `modes` and `max_tier`
+
+`gardener eval <provider>` runs a fixed set of three graded tasks (a
+report, an S-tier edit, an M-tier edit) against one provider in throwaway
+local repos, grades them mechanically (answers, unit tests, diff scope),
+writes an evidence file under `<state>/evals/`, and prints the
+`modes`/`max_tier` the evidence supports beside what the routing file says.
+It never writes `routing.json`, and refuses a `subscription` or `metered`
+provider without `--spend-quota`. See [EVAL.md](EVAL.md).
 
 ## Pick your provider
 

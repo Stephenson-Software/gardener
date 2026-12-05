@@ -80,7 +80,9 @@ it*. See [Usage](#usage) below for the full command set.
   sends each run to the cheapest provider trusted with that mode at that
   repo's size, escalates to the next one when a run fails, and can cap
   each provider's runs or tokens per hour, day or week; `gardener route`
-  explains a decision without dispatching anything. Every run records its
+  explains a decision without dispatching anything, and `gardener eval`
+  runs a small graded capability eval against one provider to give its
+  trust settings evidence ([docs/EVAL.md](docs/EVAL.md)). Every run records its
   token usage, and `overnight --max-runs`/`--max-tokens` cap a night
   without routing. Start from
   [Pick your provider](docs/HARNESSES.md#pick-your-provider)'s quickstart;
@@ -330,6 +332,7 @@ gardener kill <session>... | --all [-s SIGNAL]
 gardener doctor [-v] [--offline]
 gardener status [--repo <owner/repo>] [--limit N]
 gardener route --repo <owner/repo> [--mode MODE] [--path <dir>] [--no-health] [--no-ready]
+gardener eval <provider> [--spend-quota] [--keep <dir>] [--no-health]
 gardener hub serve | sync | status | devices | digest | city-still | token
 gardener tail-transcript <path> [-f]
 gardener dashboard [--port N]

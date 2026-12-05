@@ -517,6 +517,30 @@ Routed runs show their provider in `gardener status` (a `*` marks one
 that escalated) and in alerts. A provider over its `budget` is listed as
 skipped with the reason (`budget exhausted: ...`).
 
+### `gardener eval` — evidence for a provider's trust settings
+
+```bash
+gardener eval <provider> [--spend-quota] [--keep DIR] [--no-health]
+```
+
+Runs three graded tasks (`report-s`, `edit-s`, `edit-m`) against one
+provider from the routing file, each in a throwaway local git repo with no
+remote, stopping at the first that doesn't pass. It writes
+`<state>/evals/<provider>-<timestamp>.json` and prints the `modes` and
+`max_tier` the evidence supports next to what `routing.json` says now. It
+never edits `routing.json`: copy the suggestion in yourself if you agree.
+
+- `--spend-quota` is required for a `subscription` or `metered` provider;
+  without it the eval is refused before anything runs.
+- `--keep DIR` leaves each task's sandbox under `DIR/<task>/repo` (DIR
+  must be empty or absent).
+- `--no-health` skips the provider's health probe.
+
+Exit status: 0 when every task gave a verdict (pass or fail), 1 when one
+was skipped or inconclusive (partial evidence), 2 for a refusal or a
+configuration error. Grading, the evidence file's keys and what the eval
+does not cover are in [EVAL.md](EVAL.md).
+
 ## Other flags
 
 - `--model <name>` — override the model the agent harness uses (`align`,

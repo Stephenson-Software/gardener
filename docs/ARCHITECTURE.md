@@ -51,6 +51,11 @@ gardener/
                        reply parsing, score storage + Parpt-format export,
                        staleness selection and RICE ordering (pure; cli.py
                        does the gh fetch and report-mode dispatch)
+    provider_eval.py — `gardener eval <provider>`: three fixed graded tasks
+                       (report-s, edit-s, edit-m) in throwaway local repos,
+                       dispatched through a one-provider RoutingService,
+                       graded mechanically, written as an evidence file
+                       under <state>/evals/; never writes routing.json
     reach.py         — optional real-usage signals for scoring's reach
                        questions (trace startups, SpigotMC and plugin-site
                        downloads), matched to garden repos by name or
