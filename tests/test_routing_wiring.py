@@ -370,17 +370,24 @@ class EndpointProviderTests(Tmp):
         env.start()
         self.addCleanup(env.stop)
 
-    def run_routed(self, mode=Mode.REPORT, **kw):
+    def run_routed(self, mode=Mode.REPORT, prompt="p", **kw):
         with redirect_stderr(io.StringIO()) as err:
-            res = run_agent(mode, "p", self.clone, harness_config=HarnessConfig(), repo="o/r",
+            res = run_agent(mode, prompt, self.clone, harness_config=HarnessConfig(), repo="o/r",
                             routing_path=self.routing_file, **kw)
         return res, err.getvalue()
 
     @patch("gardener.dispatch._run_in_process_group")
     def test_the_endpoint_reaches_claude_through_its_environment_only(self, mock_run):
         mock_run.return_value = ok_json(cost=0.4)
-        res, err = self.run_routed(mode=Mode.TEND, mode_spec=dispatch.tend_mode_spec(False))
+        # A lean tend inlines its dev-loop, so the prompt has to name one.
+        command = Path(self.clone) / ".claude" / "commands" / "endpoint-wiring-test-dev-loop.md"
+        command.parent.mkdir(parents=True)
+        command.write_text("---\ndisable-model-invocation: true\n---\nPhase 1.\n")
+        res, err = self.run_routed(mode=Mode.TEND, mode_spec=dispatch.tend_mode_spec(False),
+                                   prompt="PRE\n\n/endpoint-wiring-test-dev-loop\n")
         argv, env = mock_run.call_args.args[0], mock_run.call_args.kwargs["env"]
+        self.assertIn("Phase 1.", mock_run.call_args.kwargs["input"])          # lean applies to an endpoint too
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project,local")
         self.assertEqual(argv[0], dispatch.CLAUDE_BIN)
         self.assertEqual(argv[argv.index("--model") + 1], "local-coder")
         self.assertEqual(argv[argv.index("--permission-mode") + 1], dispatch.tend_mode_spec(False).permission_mode)
