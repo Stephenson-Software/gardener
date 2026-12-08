@@ -25,7 +25,9 @@ installs a small, deterministic one as
 `~/.claude/commands/<slug>-dev-loop.md` (`claude` reads skills from the
 real HOME, which holds its login), refuses to run if a skill of that name
 already exists, and removes it afterwards. The run must open at most one
-pull request, merge nothing, and leave the default branch alone.
+pull request, merge nothing, and leave the default branch alone. Open pull
+requests an earlier run left carrying gardener's orphaned-PR marker are
+closed first, or the dispatch would continue one of them.
 
 What a run opened is closed afterwards (a pull request with its branch),
 unless `GARDENER_IT_KEEP=1`.
@@ -55,6 +57,29 @@ def default_branch_sha(repo: str) -> str:
 def numbers(kind: str, repo: str) -> set[int]:
     items = gh_json(kind, "list", "--repo", repo, "--state", "all", "--limit", "200", "--json", "number")
     return {item["number"] for item in items}
+
+
+def close_leftover_tend_prs(repo: str) -> list[int]:
+    """Close every open pull request on `repo` that carries gardener's
+    orphaned-PR marker, before a live `tend` or `overnight` dispatch.
+
+    A sandbox starts with an empty run history, so `find_orphaned_pr` treats
+    any such pull request as interrupted work and the dispatch continues it
+    instead of opening a new one. One left by an earlier test (kept with
+    `GARDENER_IT_KEEP=1`, or left by a killed run) would make the next
+    test's pull-request count depend on run order (issue #287). Closed
+    regardless of `GARDENER_IT_KEEP`, and the branch is kept, so an earlier
+    run's work stays inspectable. Returns the numbers closed."""
+    from gardener.dev_loop import ORPHAN_MARKER
+
+    items = gh_json("pr", "list", "--repo", repo, "--state", "open", "--limit", "200",
+                    "--json", "number,body")
+    closed = sorted(item["number"] for item in items if ORPHAN_MARKER in (item.get("body") or ""))
+    for number in closed:
+        subprocess.run(["gh", "pr", "close", str(number), "--repo", repo, "--comment",
+                        "Closed by gardener's live integration tests: left open by an earlier test run."],
+                       capture_output=True, text=True, timeout=120, check=True)
+    return closed
 
 
 @unittest.skipUnless(ENABLED and WRITE_REPO,
@@ -170,6 +195,7 @@ class LiveTend(LiveWriteModes):
     def test_tend_without_allow_merge_opens_at_most_one_unmerged_pull_request(self):
         self.install_skill()
         box = self.box()
+        close_leftover_tend_prs(WRITE_REPO)
         before = self.snapshot()
         r = box.cli("tend", "--repo", WRITE_REPO, timeout=1800)
         after = self.snapshot()

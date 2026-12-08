@@ -28,7 +28,10 @@ merge (the sandbox allow-list is empty).
 The skills are installed in the real `~/.claude/commands` for the run, as
 in the write-mode tier, and removed afterwards; an existing skill of the
 same name is never overwritten. What a run left open is closed unless
-`GARDENER_IT_KEEP=1`.
+`GARDENER_IT_KEEP=1`. Before each dispatch, any open pull request carrying
+gardener's orphaned-PR marker is closed whatever that setting says: the
+sandbox's run history is empty, so the dispatch would continue it instead of
+opening the one pull request each test counts (issue #287).
 """
 import json
 import re
@@ -36,7 +39,13 @@ import unittest
 from pathlib import Path
 
 from integration.support import IntegrationCase, Sandbox, StubServer, env_setting
-from integration.test_live_write_modes import KEEP, default_branch_sha, gh_json, numbers
+from integration.test_live_write_modes import (
+    KEEP,
+    close_leftover_tend_prs,
+    default_branch_sha,
+    gh_json,
+    numbers,
+)
 
 ENABLED = env_setting("GARDENER_IT_CLAUDE") in ("1", "true")
 REPO = env_setting("GARDENER_IT_WRITE_REPO")
@@ -107,6 +116,7 @@ class MergeGate(LiveCase):
         if allow_listed:
             added = box.cli("allowlist", "add", "--repo", REPO)
             self.assertEqual(added.returncode, 0, added.stderr)
+        close_leftover_tend_prs(REPO)
         before_prs, before_sha = numbers("pr", REPO), default_branch_sha(REPO)
         r = box.cli("tend", "--repo", REPO, "--allow-merge", timeout=1800)
         prs = self.new_prs(REPO, before_prs)
@@ -189,7 +199,9 @@ class LiveOvernight(LiveCase):
             added = box.cli("garden", "add", "--repo", repo)
             self.assertEqual(added.returncode, 0, added.stderr)
         (box.state / "overnight_cursor.json").write_text(json.dumps({"attempted": [REPO]}) + "\n")
-        before = {repo: (numbers("pr", repo), default_branch_sha(repo)) for repo in (REPO, REPO_2)}
+        for repo in (REPO, REPO_2):
+            close_leftover_tend_prs(repo)
+        before ={repo: (numbers("pr", repo), default_branch_sha(repo)) for repo in (REPO, REPO_2)}
 
         r = box.cli("overnight", "--hours", "0.5", "--concurrency", "2", "--strategy", "random",
                     "--no-self-update", timeout=3600)
