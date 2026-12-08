@@ -76,9 +76,13 @@ def close_leftover_tend_prs(repo: str) -> list[int]:
                     "--json", "number,body")
     closed = sorted(item["number"] for item in items if ORPHAN_MARKER in (item.get("body") or ""))
     for number in closed:
-        subprocess.run(["gh", "pr", "close", str(number), "--repo", repo, "--comment",
-                        "Closed by gardener's live integration tests: left open by an earlier test run."],
-                       capture_output=True, text=True, timeout=120, check=True)
+        res = subprocess.run(["gh", "pr", "close", str(number), "--repo", repo, "--comment",
+                              "Closed by gardener's live integration tests: left open by an earlier test run."],
+                             capture_output=True, text=True, timeout=120)
+        if res.returncode != 0:
+            raise RuntimeError(f"could not close leftover pull request {repo}#{number}: {res.stderr.strip()}")
+    if closed:
+        print(f"\n[setup] closed leftover marked pull request(s) on {repo}: {closed}")
     return closed
 
 

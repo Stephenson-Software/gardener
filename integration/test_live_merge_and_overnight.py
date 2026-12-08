@@ -201,7 +201,7 @@ class LiveOvernight(LiveCase):
         (box.state / "overnight_cursor.json").write_text(json.dumps({"attempted": [REPO]}) + "\n")
         for repo in (REPO, REPO_2):
             close_leftover_tend_prs(repo)
-        before ={repo: (numbers("pr", repo), default_branch_sha(repo)) for repo in (REPO, REPO_2)}
+        before = {repo: (numbers("pr", repo), default_branch_sha(repo)) for repo in (REPO, REPO_2)}
 
         r = box.cli("overnight", "--hours", "0.5", "--concurrency", "2", "--strategy", "random",
                     "--no-self-update", timeout=3600)
