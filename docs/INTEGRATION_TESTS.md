@@ -165,6 +165,12 @@ closed afterwards (a pull request with its branch) unless
   an existing skill of that name and removes its own afterwards. The run
   must report `merge_eligible=False`, open at most one pull request, merge
   nothing, open no issue, and leave the default branch alone.
+- Before every `tend` and `overnight` dispatch in this tier and the next,
+  any open pull request carrying gardener's orphaned-PR marker is closed
+  (its branch kept), even under `GARDENER_IT_KEEP=1`. The sandbox's run
+  history is empty, so gardener would otherwise continue that pull request
+  as interrupted work instead of opening a new one, and the pull-request
+  counts would depend on run order.
 
 ### Merge gate and `overnight`
 
