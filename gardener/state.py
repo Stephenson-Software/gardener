@@ -726,8 +726,8 @@ class DayStats:
     duration_ms: int = 0
     #: Summed `COUNTED_TOKENS_SQL` of the day's runs, or None when none of
     #: them reported usage — including every day recorded before token
-    #: accounting existed, which a hub's store reads back as a known
-    #: absence rather than as a measured 0.
+    #: accounting existed, so the dashboard payload's `history[].tokens`
+    #: says "not reported" rather than claiming a measured 0 (issue #295).
     tokens: Optional[int] = None
 
 
