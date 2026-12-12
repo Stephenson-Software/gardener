@@ -94,6 +94,15 @@ COUNTED_TOKENS_SQL = (
     "COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) + COALESCE(cache_write_tokens, 0)"
 )
 
+#: `COUNTED_TOKENS_SQL`, but NULL for a row that reported none of its three
+#: parts — the SQL twin of `Run.counted_tokens`. `SUM` skips NULLs and
+#: returns NULL only when every row is NULL, so an aggregate over it tells
+#: "no usage was reported" apart from "usage summed to 0".
+REPORTED_TOKENS_SQL = (
+    "CASE WHEN input_tokens IS NULL AND output_tokens IS NULL AND cache_write_tokens IS NULL "
+    f"THEN NULL ELSE {COUNTED_TOKENS_SQL} END"
+)
+
 #: The index statements `_migrate` ensures. The unique index is what makes
 #: `run_uuid` an identity rather than a label: a second row claiming the
 #: same uuid is refused by sqlite, not by every caller remembering to
@@ -715,7 +724,11 @@ class DayStats:
     errors: int
     cost_usd: float = 0.0
     duration_ms: int = 0
-    tokens: int = 0  # summed COUNTED_TOKENS_SQL
+    #: Summed `COUNTED_TOKENS_SQL` of the day's runs, or None when none of
+    #: them reported usage — including every day recorded before token
+    #: accounting existed, which a hub's store reads back as a known
+    #: absence rather than as a measured 0.
+    tokens: Optional[int] = None
 
 
 def daily_stats(db_path: Optional[Path] = None, days: int = 14) -> list[DayStats]:
@@ -736,7 +749,7 @@ def daily_stats(db_path: Optional[Path] = None, days: int = 14) -> list[DayStats
         return []
     with closing(_connect(db_path, ensure_schema=False)) as conn:
         conn.row_factory = sqlite3.Row
-        counted = COUNTED_TOKENS_SQL if set(TOKEN_COLUMNS) <= _columns(conn) else "0"
+        counted = REPORTED_TOKENS_SQL if set(TOKEN_COLUMNS) <= _columns(conn) else "NULL"
         rows = conn.execute(
             f"""
             SELECT substr(timestamp, 1, 10) AS day,
@@ -759,7 +772,7 @@ def daily_stats(db_path: Optional[Path] = None, days: int = 14) -> list[DayStats
             errors=r["errors"] or 0,
             cost_usd=round(r["cost_usd"] or 0.0, 4),
             duration_ms=int(r["duration_ms"] or 0),
-            tokens=int(r["tokens"] or 0),
+            tokens=int(r["tokens"]) if r["tokens"] is not None else None,
         )
         for r in rows
     ]

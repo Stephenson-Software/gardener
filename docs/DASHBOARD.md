@@ -55,7 +55,8 @@ Token usage is shown the same way where a run reported it: under each
 run's cost in Recent runs (`tokens`, counted as input + output + cache
 writes; `cache_read_tokens` is in the payload too), summed in the session
 heading (`session_tokens`), and under each day's cost in the history panel
-(`tokens`). A run or day with none recorded shows nothing extra. See
+(`tokens`). A run or day with none recorded shows nothing extra; in the
+payload, both carry `null` rather than `0` for it. See
 [HARNESSES.md's "Token accounting"](HARNESSES.md#token-accounting).
 
 The **Recent runs** table further down keeps the row window — "the last 40
