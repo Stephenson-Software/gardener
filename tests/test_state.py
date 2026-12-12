@@ -901,7 +901,10 @@ class TestTokenAccounting(unittest.TestCase):
             conn.commit()
         # Readers on the unmigrated db see no tokens and don't raise.
         self.assertEqual(state.session_stats(db_path=self.db_path).tokens, 0)
-        self.assertEqual(state.daily_stats(db_path=self.db_path)[0].tokens, 0)
+        # A day from before token accounting has no count, not a zero one:
+        # the hub's store reads it back as the absence its stable release
+        # wrote, which the save-compatibility gate compares against (#295).
+        self.assertIsNone(state.daily_stats(db_path=self.db_path)[0].tokens)
         self.assertEqual(state.provider_usage("p", state._parse_timestamp("2020-01-01T00:00:00+00:00"),
                                               db_path=self.db_path), (0, 0))
         self._record("2026-07-20T04:00:00+00:00", input_tokens=5)
@@ -916,6 +919,20 @@ class TestTokenAccounting(unittest.TestCase):
         self._record("2026-12-04T02:00:00+00:00")
         self.assertEqual(state.session_stats(db_path=self.db_path).tokens, 1110)
         self.assertEqual(state.daily_stats(db_path=self.db_path)[0].tokens, 1110)
+
+    def test_a_day_with_no_usage_reported_has_no_count(self):
+        self._record("2026-12-03T01:00:00+00:00")
+        self._record("2026-12-03T02:00:00+00:00")
+        self._record("2026-12-04T01:00:00+00:00", output_tokens=0)
+        newest, oldest = state.daily_stats(db_path=self.db_path)
+        # A reported zero is a count; a day where nothing was reported is not.
+        self.assertEqual(newest.tokens, 0)
+        self.assertIsNone(oldest.tokens)
+        # Cache reads alone are not counted, so they report no count either,
+        # matching Run.counted_tokens.
+        self._record("2026-12-02T01:00:00+00:00", cache_read_tokens=500)
+        self.assertIsNone(state.daily_stats(db_path=self.db_path)[2].tokens)
+        self.assertIsNone(state.list_runs(db_path=self.db_path)[-1].counted_tokens)
 
     def test_provider_usage_counts_only_that_provider_inside_the_window(self):
         self._record("2026-12-01T00:00:00+00:00", provider="cheap", input_tokens=1000)   # too old

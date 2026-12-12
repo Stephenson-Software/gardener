@@ -210,8 +210,10 @@ helper, and one test asserts all nine helpers land under the override and anothe
 `~/.local/state/gardener`, filenames asserted verbatim so a rename that
 would orphan a deployed box's on-disk state is caught too. Its token-accounting tests
 round-trip the four token columns, add them to a pre-routing db without
-touching its rows (readers on the unmigrated db still work, reporting 0),
-sum counted tokens (cache reads excluded) per session and per day, and pin
+touching its rows (readers on the unmigrated db still work: the session
+reports 0 and each day no count at all), sum counted tokens (cache reads
+excluded) per session and per day, assert a day on which no run reported
+usage has no count while a reported 0 stays 0, and pin
 `provider_usage`: only that provider, only inside the window, a run with no
 usage still counted as a run.
 `TestDeviceIdentityMigration` builds a db with the pre-RFC-0007 schema
