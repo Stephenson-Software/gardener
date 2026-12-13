@@ -446,8 +446,10 @@ Every dispatch goes to Claude Code unless `GARDENER_HARNESS=command` is set
 (environment or `notify.env`), in which case `align`, `tend` and
 `overnight` run `GARDENER_HARNESS_COMMAND` instead. Report mode needs
 nothing more; any other mode must also be listed in
-`GARDENER_HARNESS_ALLOW_UNSCOPED` (or that set to `1`), and `overnight`
-refuses to start without `tend` in it.
+`GARDENER_HARNESS_ALLOW_UNSCOPED` (or that set to a blanket value such as
+`1`, which opts in every mode, `tend` included; every accepted spelling is
+in [HARNESSES.md's settings table](HARNESSES.md#configuration)), and
+`overnight` refuses to start without `tend` in it.
 
 Settings that apply on either harness, each overridden by its flag where
 one exists:

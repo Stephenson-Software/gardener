@@ -1538,6 +1538,46 @@ class TestLeanSetting(unittest.TestCase):
         self.assertIs(mock_run_claude.call_args.kwargs["lean"], False)
 
 
+class TestHarnessSettingValuesDocumented(unittest.TestCase):
+    """docs/HARNESSES.md's settings table names every spelling the on/off
+    settings accept. GARDENER_HARNESS_ALLOW_UNSCOPED's blanket values opt
+    `tend` (and so a `merge_allowed` spec) into the command harness, so an
+    accepted spelling the table leaves out is consent the operator was
+    never told they were giving."""
+
+    def _row(self, env_name):
+        text = (Path(__file__).resolve().parent.parent / "docs" / "HARNESSES.md").read_text()
+        rows = [line for line in text.splitlines() if line.startswith(f"| `{env_name}` |")]
+        self.assertEqual(len(rows), 1, f"expected one settings-table row for {env_name}")
+        return rows[0]
+
+    def _sides(self, env_name, divider, on_first):
+        """Split a row at `divider` into the text naming its on spellings
+        and the text naming its off spellings, so a value documented on
+        the wrong side fails rather than merely being present."""
+        before, sep, after = self._row(env_name).partition(divider)
+        self.assertTrue(sep, f"{divider!r} not found in the {env_name} row")
+        return (before, after) if on_first else (after, before)
+
+    def test_each_spelling_is_on_the_side_it_means(self):
+        on_values = sorted(dispatch._TRUE)
+        off_values = sorted(v for v in dispatch._FALSE if v)
+        cases = (
+            (dispatch.ALLOW_UNSCOPED_ENV, "for every mode", True),
+            (dispatch.LEAN_ENV, "builds the argv", False),
+        )
+        for env_name, divider, on_first in cases:
+            on_text, off_text = self._sides(env_name, divider, on_first)
+            for value in on_values:
+                with self.subTest(setting=env_name, on=value):
+                    self.assertIn(f"`{value}`", on_text)
+                    self.assertNotIn(f"`{value}`", off_text)
+            for value in off_values:
+                with self.subTest(setting=env_name, off=value):
+                    self.assertIn(f"`{value}`", off_text)
+                    self.assertNotIn(f"`{value}`", on_text)
+
+
 class TestCommandHarnessUsage(unittest.TestCase):
     def test_optional_usage_is_read_from_the_contract_json(self):
         body = json.dumps({"result": "ok", "usage": {"input_tokens": 5, "output_tokens": 6}})
