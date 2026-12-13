@@ -24,13 +24,13 @@ the same way.
 |---|---|
 | `GARDENER_HARNESS` | `claude-code` (default) or `command`. Any other value is an error, never a silent fall back to Claude |
 | `GARDENER_HARNESS_COMMAND` | The command to run, split like a shell would split it (`shlex`) but never run through a shell. Required for `command` |
-| `GARDENER_HARNESS_ALLOW_UNSCOPED` | Modes the `command` harness may run beyond report: a comma-separated list (`implement,file-issue`), or `1`/`true`/`all` for every mode. Blank or `0` means none. An unknown mode name is an error. See [Safety](#safety) |
+| `GARDENER_HARNESS_ALLOW_UNSCOPED` | Modes the `command` harness may run beyond report: a comma-separated list (`implement,file-issue`), or `1`/`true`/`yes`/`on`/`all` for every mode, `tend` included. Blank, `0`, `false`, `no`, `off` or `none` means none. An unknown mode name is an error. See [Safety](#safety) |
 | `GARDENER_HARNESS_MODEL` | Default model for every dispatch on either harness, when `--model` isn't passed. Passed to `claude --model`, or to the command under the same name |
 | `GARDENER_CLAUDE_BIN` | Path or name of the Claude Code executable (default `claude` on `PATH`). It may be a wrapper that points Claude Code at another model provider: if that wrapper exits `75` (`EX_TEMPFAIL`) without printing a JSON result, gardener treats the run as `blocked`, so an `overnight` batch stops and retries the remaining repos next run |
 | `GARDENER_ALIGN_TIMEOUT` | Seconds an `align` run may take, any mode (default 1800). `--timeout` wins |
 | `GARDENER_TEND_TIMEOUT` | Seconds a `tend` run may take (default 2700). `--timeout` on `tend` or `overnight` wins. `overnight` also uses it as its per-repo budget headroom |
 | `GARDENER_CREATE_DEV_LOOP_TIMEOUT` | Seconds the create-dev-loop step before a first `tend` may take (default 900) |
-| `GARDENER_CLAUDE_LEAN` | `claude-code` only. On (default) starts each run with a smaller opening request ([Lean dispatch](#lean-dispatch)); `0`/`false`/`off` builds the argv exactly as before it existed. Any other value is an error |
+| `GARDENER_CLAUDE_LEAN` | `claude-code` only. On (default) starts each run with a smaller opening request ([Lean dispatch](#lean-dispatch)); `0`/`false`/`no`/`off`/`none` builds the argv exactly as before it existed. Blank, `1`, `true`, `yes`, `on` and `all` leave it on. Any other value is an error |
 
 The model and timeout settings apply to Claude Code too. A slower local
 model usually needs longer timeouts than the defaults, which were sized

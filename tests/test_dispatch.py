@@ -1538,6 +1538,28 @@ class TestLeanSetting(unittest.TestCase):
         self.assertIs(mock_run_claude.call_args.kwargs["lean"], False)
 
 
+class TestHarnessSettingValuesDocumented(unittest.TestCase):
+    """docs/HARNESSES.md's settings table names every spelling the on/off
+    settings accept. GARDENER_HARNESS_ALLOW_UNSCOPED's blanket values opt
+    `tend` (and so a `merge_allowed` spec) into the command harness, so an
+    accepted spelling the table leaves out is consent the operator was
+    never told they were giving."""
+
+    def _row(self, env_name):
+        text = (Path(__file__).resolve().parent.parent / "docs" / "HARNESSES.md").read_text()
+        rows = [line for line in text.splitlines() if line.startswith(f"| `{env_name}` |")]
+        self.assertEqual(len(rows), 1, f"expected one settings-table row for {env_name}")
+        return rows[0]
+
+    def test_every_accepted_value_is_in_its_row(self):
+        values = sorted(v for v in dispatch._TRUE | dispatch._FALSE if v)
+        for env_name in (dispatch.ALLOW_UNSCOPED_ENV, dispatch.LEAN_ENV):
+            row = self._row(env_name)
+            for value in values:
+                with self.subTest(setting=env_name, value=value):
+                    self.assertIn(f"`{value}`", row)
+
+
 class TestCommandHarnessUsage(unittest.TestCase):
     def test_optional_usage_is_read_from_the_contract_json(self):
         body = json.dumps({"result": "ok", "usage": {"input_tokens": 5, "output_tokens": 6}})
