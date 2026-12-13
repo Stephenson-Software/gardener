@@ -1551,13 +1551,31 @@ class TestHarnessSettingValuesDocumented(unittest.TestCase):
         self.assertEqual(len(rows), 1, f"expected one settings-table row for {env_name}")
         return rows[0]
 
-    def test_every_accepted_value_is_in_its_row(self):
-        values = sorted(v for v in dispatch._TRUE | dispatch._FALSE if v)
-        for env_name in (dispatch.ALLOW_UNSCOPED_ENV, dispatch.LEAN_ENV):
-            row = self._row(env_name)
-            for value in values:
-                with self.subTest(setting=env_name, value=value):
-                    self.assertIn(f"`{value}`", row)
+    def _sides(self, env_name, divider, on_first):
+        """Split a row at `divider` into the text naming its on spellings
+        and the text naming its off spellings, so a value documented on
+        the wrong side fails rather than merely being present."""
+        before, sep, after = self._row(env_name).partition(divider)
+        self.assertTrue(sep, f"{divider!r} not found in the {env_name} row")
+        return (before, after) if on_first else (after, before)
+
+    def test_each_spelling_is_on_the_side_it_means(self):
+        on_values = sorted(dispatch._TRUE)
+        off_values = sorted(v for v in dispatch._FALSE if v)
+        cases = (
+            (dispatch.ALLOW_UNSCOPED_ENV, "for every mode", True),
+            (dispatch.LEAN_ENV, "builds the argv", False),
+        )
+        for env_name, divider, on_first in cases:
+            on_text, off_text = self._sides(env_name, divider, on_first)
+            for value in on_values:
+                with self.subTest(setting=env_name, on=value):
+                    self.assertIn(f"`{value}`", on_text)
+                    self.assertNotIn(f"`{value}`", off_text)
+            for value in off_values:
+                with self.subTest(setting=env_name, off=value):
+                    self.assertIn(f"`{value}`", off_text)
+                    self.assertNotIn(f"`{value}`", on_text)
 
 
 class TestCommandHarnessUsage(unittest.TestCase):
