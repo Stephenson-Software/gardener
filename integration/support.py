@@ -42,7 +42,7 @@ STUB_AGENT = HERE / "stub_agent.py"
 OFFLINE_REPO = "it-fixture/multiply"
 # gh calls that only read. `claude` itself makes the first two at startup;
 # gardener makes the rest. Anything else in the offline tier is a failure.
-READ_ONLY_GH_CALLS = ("auth token", "auth status", "repo view", "repo clone", "pr list", "issue list")
+READ_ONLY_GH_CALLS = ("auth token", "auth status", "repo view", "repo clone", "pr list", "issue list", "api graphql -f query=query(")
 FAKE_GH = HERE / "fake_gh.py"
 
 # Ambient settings that would leak the operator's real configuration into a

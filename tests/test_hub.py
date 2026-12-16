@@ -1373,7 +1373,7 @@ class TestOrphanCheckConsultsHub(_HubTestCase):
         gh = patch("gardener.cli._run", return_value=subprocess.CompletedProcess(
             args=["gh"], returncode=0, stderr="", stdout=json.dumps([
                 {"number": 151, "headRefName": "feature/x", "body": dev_loop.ORPHAN_MARKER,
-                 "createdAt": self.PR_CREATED},
+                 "createdAt": self.PR_CREATED, "isCrossRepository": False},
             ]),
         ))
         gh.start()

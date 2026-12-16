@@ -7,7 +7,8 @@ read-only calls gardener makes from local bare repositories at
 
 - `repo view R --json defaultBranchRef ...` prints `main`;
 - `repo clone R DEST -- ARGS` clones the bare repository;
-- `pr list ...` and `issue list ...` print `[]`.
+- `pr list ...` and `issue list ...` print `[]`;
+- `api graphql` (the open-items lookup) answers with no open items.
 
 Every other call fails, so a test can assert that nothing tried to write.
 `claude`'s own startup call, `auth token`, also fails, as it does with no
@@ -40,6 +41,9 @@ def main(argv: list[str]) -> int:
             return subprocess.run(["git", "clone", "-q", *extra, source.as_uri(), argv[3]]).returncode
     if argv[:2] in (["pr", "list"], ["issue", "list"]) and remotes:
         print("[]")
+        return 0
+    if argv[:2] == ["api", "graphql"] and remotes and "mutation" not in " ".join(argv):
+        print('{"data":{"repository":{"items":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}')
         return 0
     print("gh is not available in the offline integration tier", file=sys.stderr)
     return 1
