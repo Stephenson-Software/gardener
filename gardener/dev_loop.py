@@ -72,6 +72,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from gardener import outside_text
+
 # The two locations create-dev-loop
 # (https://github.com/dmccoystephenson/create-dev-loop) writes a generated
 # skill to — its Step 3 (the skill file) and Step 5 (the slash-command
@@ -396,6 +398,7 @@ def build_tend_prompt(
     default_branch: str,
     allow_merge_eligible: bool,
     orphaned_pr: Optional[OrphanedPR] = None,
+    trusted: Optional[outside_text.Trusted] = None,
 ) -> str:
     if orphaned_pr is not None:
         orphan_instructions = f"""- IMPORTANT — gardener found an existing OPEN pull request (#{orphaned_pr.number},
@@ -477,6 +480,7 @@ anything above where they conflict:
   `path:line — finding` note. That is a real, complete review for
   gardener's purposes; do not treat the missing Review object as a blocked
   decision or report it as one.
+{outside_text.prompt_section(trusted)}
 {orphan_instructions}{marker_instructions}
 {merge_instructions}
 - End your final answer with a line:

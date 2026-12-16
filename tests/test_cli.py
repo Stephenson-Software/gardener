@@ -24,7 +24,7 @@ from unittest.mock import patch
 
 from gardener import (
     dashboard, dev_loop, dispatch, doctor, garden, hub, live, merge_allowlist, notify, overnight, parpt, quota, repo_lock,
-    cli, selfupdate, sessions, state, usage,
+    cli, selfupdate, sessions, state, usage, outside_text,
 )
 from gardener.cli import (
     CLEAN_TIMEOUT_SECONDS,
@@ -2159,7 +2159,9 @@ class TestCmdTendNotifications(unittest.TestCase):
             session_id="s1", permission_denials=[], is_error=False,
         )
 
-        with redirect_stderr(io.StringIO()), patch("sys.stdout", new=io.StringIO()):
+        trusted = outside_text.Trusted((), (outside_text.Item(238, "icons"),), 0)
+        with redirect_stderr(io.StringIO()), patch("sys.stdout", new=io.StringIO()), \
+                patch("gardener.cli.outside_text.fetch_trusted", return_value=trusted):
             exit_code = cmd_tend(self._args())
 
         self.assertEqual(exit_code, 0)
@@ -2820,7 +2822,8 @@ class TestFindOrphanedPR(unittest.TestCase):
     def test_marked_pr_is_found(self, mock_run, mock_which):
         mock_run.return_value = self._completed(stdout=json.dumps([
             {"number": 238, "headRefName": "feature/plugin-icons-and-versions",
-             "body": f"some body\n\n{dev_loop.ORPHAN_MARKER}\n", "createdAt": "2026-07-18T10:00:00Z"},
+             "body": f"some body\n\n{dev_loop.ORPHAN_MARKER}\n", "createdAt": "2026-07-18T10:00:00Z",
+             "isCrossRepository": False},
         ]))
         orphan = find_orphaned_pr("owner/name")
         self.assertEqual(orphan, dev_loop.OrphanedPR(number=238, head_branch="feature/plugin-icons-and-versions"))
@@ -2830,9 +2833,9 @@ class TestFindOrphanedPR(unittest.TestCase):
     def test_most_recently_created_marked_pr_wins_when_more_than_one(self, mock_run, mock_which):
         mock_run.return_value = self._completed(stdout=json.dumps([
             {"number": 100, "headRefName": "feature/older", "body": dev_loop.ORPHAN_MARKER,
-             "createdAt": "2026-07-17T10:00:00Z"},
+             "createdAt": "2026-07-17T10:00:00Z", "isCrossRepository": False},
             {"number": 200, "headRefName": "feature/newer", "body": dev_loop.ORPHAN_MARKER,
-             "createdAt": "2026-07-18T10:00:00Z"},
+             "createdAt": "2026-07-18T10:00:00Z", "isCrossRepository": False},
         ]))
         orphan = find_orphaned_pr("owner/name")
         self.assertEqual(orphan.number, 200)
@@ -2879,7 +2882,7 @@ class TestFindOrphanedPR(unittest.TestCase):
     def _marked(self, *prs):
         return self._completed(stdout=json.dumps([
             {"number": n, "headRefName": f"feature/pr-{n}", "body": dev_loop.ORPHAN_MARKER,
-             "createdAt": created}
+             "createdAt": created, "isCrossRepository": False}
             for n, created in prs
         ]))
 

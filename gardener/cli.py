@@ -35,6 +35,7 @@ from typing import Callable, List, Optional
 from gardener import (
     conventions, dashboard, dev_loop, doctor, garden, heartbeat, hub, merge_allowlist, notify,
     broken, overnight, parpt, quota, reach, repo_lock, run_log, selfupdate, sessions, state, transcript, usage,
+    outside_text,
 )
 from gardener.routing import (
     BUDGET_EXHAUSTED, AssumeHealthy, DispatchReadiness, RoutingService, default_routing_path,
@@ -534,7 +535,7 @@ def find_orphaned_pr(
     try:
         res = _run(
             ["gh", "pr", "list", "--repo", repo, "--state", "open",
-             "--json", "number,headRefName,body,createdAt", "--limit", "50"],
+             "--json", "number,headRefName,body,createdAt,isCrossRepository", "--limit", "50"],
             timeout=timeout,
         )
     except (subprocess.TimeoutExpired, OSError) as e:
@@ -549,7 +550,12 @@ def find_orphaned_pr(
         prs = json.loads(res.stdout or "[]")
     except json.JSONDecodeError:
         return None
-    candidates = [pr for pr in prs if dev_loop.ORPHAN_MARKER in (pr.get("body") or "")]
+    # The marker is public text, so anyone can paste it into a PR from a fork.
+    # Only a branch in `repo` itself needed push access to create.
+    candidates = [
+        pr for pr in prs
+        if dev_loop.ORPHAN_MARKER in (pr.get("body") or "") and pr.get("isCrossRepository") is False
+    ]
     if candidates:
         completed_at = _latest_completed_tend(repo, db_path)
         if completed_at is not None:
@@ -1378,10 +1384,22 @@ def _run_tend_dispatch(args: argparse.Namespace) -> TendResult:
                     "merge allow-list (see `gardener allowlist add`) — merge stays disabled this run",
                     file=sys.stderr,
                 )
+            trusted = outside_text.fetch_trusted(args.repo)
+            if trusted is None:
+                print(
+                    f"gardener: could not establish who wrote {args.repo}'s open issues and "
+                    "PRs, so this run gets none of them and merge is off",
+                    file=sys.stderr,
+                )
+                eligible = False
+                orphaned_pr = None
+            elif orphaned_pr is not None and orphaned_pr.number not in {p.number for p in trusted.prs}:
+                orphaned_pr = None
             print(f"gardener: dispatching /{slug} (merge_eligible={eligible})...", file=sys.stderr)
 
             tend_prompt = dev_loop.build_tend_prompt(
-                args.repo, slug, target_dir, branch, eligible, orphaned_pr=orphaned_pr
+                args.repo, slug, target_dir, branch, eligible,
+                orphaned_pr=orphaned_pr, trusted=trusted,
             )
             result = run_agent(
                 mode=Mode.TEND,
