@@ -1532,6 +1532,17 @@ class TestLeanSetting(unittest.TestCase):
         with self.assertRaises(DispatchError):
             load_harness_config(env={dispatch.LEAN_ENV: "sometimes"}, config_path=_NO_SETTINGS_FILE)
 
+    def test_unknown_value_error_names_every_accepted_spelling(self):
+        with self.assertRaises(DispatchError) as cm:
+            load_harness_config(env={dispatch.LEAN_ENV: "sometimes"}, config_path=_NO_SETTINGS_FILE)
+        message = str(cm.exception)
+        self.assertIn(dispatch.LEAN_ENV, message)
+        self.assertIn("'sometimes'", message)
+        on_text, _, off_text = message.partition(" or off ")
+        for text, accepted in ((on_text, dispatch._TRUE), (off_text, dispatch._FALSE - {""})):
+            listed = text[text.rindex("(") + 1:text.rindex(")")].split("/")
+            self.assertEqual(sorted(listed), sorted(accepted))
+
     @patch("gardener.dispatch.run_claude")
     def test_run_agent_passes_the_setting(self, mock_run_claude):
         run_agent(Mode.REPORT, "p", Path("/tmp"), harness_config=HarnessConfig(lean=False))

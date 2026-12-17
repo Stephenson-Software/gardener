@@ -1494,7 +1494,10 @@ def load_harness_config(env=None, config_path: Optional[Path] = None) -> Harness
             return True
         if raw in _FALSE:
             return False
-        raise DispatchError(f"{name}={raw!r} must be on or off (1/0, true/false)")
+        # Built from the sets themselves, so it can't name fewer spellings
+        # than are accepted. Blank is left out: it means the default here.
+        on, off = ("/".join(sorted(values - {""})) for values in (_TRUE, _FALSE))
+        raise DispatchError(f"{name}={raw!r} must be on ({on}) or off ({off})")
 
     common = dict(
         lean=flag(LEAN_ENV, True),
@@ -1532,11 +1535,12 @@ def load_harness_config(env=None, config_path: Optional[Path] = None) -> Harness
 
 
 def _parse_unscoped_modes(raw: str) -> frozenset:
-    """`1`/`true`/`all` opts every non-report mode in; a comma-separated
-    list of mode names (`implement,file-issue`) opts in only those; blank or
-    `0`/`false` opts in nothing. An unknown name raises rather than being
-    ignored, since a typo here would otherwise silently keep a mode refused
-    (or, worse, be read as consent to something else)."""
+    """Any `_TRUE` spelling (`1`/`true`/`yes`/`on`/`all`) opts every
+    non-report mode in, `tend` included; a comma-separated list of mode names
+    (`implement,file-issue`) opts in only those; any `_FALSE` spelling (blank
+    or `0`/`false`/`no`/`off`/`none`) opts in nothing. An unknown name raises
+    rather than being ignored, since a typo here would otherwise silently
+    keep a mode refused (or, worse, be read as consent to something else)."""
     value = raw.strip().lower()
     if value in _FALSE:
         return frozenset()
