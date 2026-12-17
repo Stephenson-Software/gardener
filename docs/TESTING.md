@@ -195,9 +195,10 @@ never names the `user` source, merge-eligible or not), every mode but
 argv, a missing command is a `DispatchError` naming every place looked in
 and the `GARDENER_CLAUDE_LEAN=0` opt-out, the `--settings` JSON
 turns auto-memory off and excludes only CLAUDE.md files outside the clone,
-`GARDENER_CLAUDE_LEAN` defaults on and rejects unknown values, and its
-row and `GARDENER_HARNESS_ALLOW_UNSCOPED`'s in `docs/HARNESSES.md`'s
-settings table each name every on/off spelling `dispatch.py` accepts, on
+`GARDENER_CLAUDE_LEAN` defaults on and rejects unknown values with an
+error naming every accepted spelling, and its row and
+`GARDENER_HARNESS_ALLOW_UNSCOPED`'s in `docs/HARNESSES.md`'s settings
+table each name every on/off spelling `dispatch.py` accepts, on
 the side (on or off) it actually means;
 every mode
 with `Bash` but not the merge pattern gets the `gh pr merge` deny rule,
