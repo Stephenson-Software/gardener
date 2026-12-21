@@ -155,6 +155,13 @@ user-level allow rule could otherwise still pre-approve it, a run that isn't
 merge-eligible is also passed `--disallowedTools "Bash(gh pr merge *)"`
 (see above).
 
+A third condition can only turn merge off, never on: if gardener can't
+establish who wrote the repo's open issues and PRs
+(`outside_text.fetch_trusted` returns None), the run is dispatched with
+merge eligibility off and no open items listed. See
+[Usage](USAGE.md#open-items-written-by-outsiders)'s "Open items written by
+outsiders".
+
 ## Why synchronous dispatch, not `--bg`
 
 Some dashboards use `claude --bg` because they're answering an HTTP

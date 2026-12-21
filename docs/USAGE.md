@@ -162,6 +162,13 @@ branch from the default branch — see `dev_loop.py`'s `build_tend_prompt`
 for the exact instructions. Once a human merges or closes that PR, it
 naturally stops matching on the next run — no separate cleanup needed.
 
+The marker is public text, so anyone could paste it into a PR of their
+own. Only a PR whose branch lives in the target repo itself
+(`isCrossRepository` false) is adopted — creating such a branch needed push
+access — and a PR from a fork never is. The adopted PR must also be on the
+list of open items the run may read (see "Open items written by outsiders"
+below); otherwise the run starts fresh.
+
 The marker can't tell an interrupted run's PR apart from one a run
 *deliberately* left open — handed off for a human to merge or to perform
 a manual verification the run couldn't. So a marked PR only counts as
@@ -176,6 +183,26 @@ handed off isn't picked up here either. Without one, the history is
 per-device, and a PR another device handed off is picked up once here
 before it, too, reads as handed off. An unreadable state db or an
 unreachable hub narrows or disables this filter, never the check.
+
+## Open items written by outsiders
+
+Anyone with a GitHub account can open an issue, comment, or PR on a public
+repo, and a `tend` run holds `git`, `python3` and sometimes `gh pr merge`.
+So before each `tend` dispatch, `outside_text.fetch_trusted` looks up the
+repo's open issues and PRs (`gh api graphql`, read-only) and the prompt
+lists only those whose author and every commenter is an owner, member or
+collaborator. Bot authors don't count, and neither does a PR from a fork
+or one with an outside review. Everything else is withheld and only
+counted, and the run is told to report that count. It is also told not to
+run `gh issue list`, `gh pr list` or a search, and to stop using a listed
+item that has since gained text from an outsider.
+
+If that can't be established (any `gh` failure, or more open items than it
+will page through), gardener logs `could not establish who wrote ...`,
+lists nothing, drops any orphaned PR, and turns merge off for that run even
+when `--allow-merge` and the allow-list would otherwise permit it. This is
+a filter on what the run is handed, not a sandbox; see `outside_text.py`'s
+module docstring.
 
 ## Concurrent dispatch safety
 
