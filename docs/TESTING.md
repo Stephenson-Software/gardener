@@ -656,7 +656,17 @@ continue-the-orphaned-PR instructions appearing only when an `OrphanedPR`
 is passed — fetching its branch into an explicit
 `refs/remotes/origin/<branch>` ref (a by-name checkout fails on the
 single-branch cache clone), and checking for unpushed local commits before
-any `git checkout -B` reset; `tests/test_run_log.py` covers the stderr tee — both
+any `git checkout -B` reset; `tests/test_outside_text.py` covers the
+open-items filter with `subprocess.run` and `shutil.which` patched, so no
+real `gh` runs: an issue by a non-member author, or with a non-member
+comment, withheld and counted; a bot author, a deleted author and a
+truncated comment list each withheld; a PR from a fork or with an outside
+review or review comment withheld; and a `gh` failure, a reply without the
+expected shape or more pages than `MAX_PAGES` each returning None (trust nothing). It also
+covers the tend prompt listing a multi-line title on one line and only
+counting withheld items, the "NONE are listed" text when nothing could be
+established, and `find_orphaned_pr` adopting a marked PR only when
+`isCrossRepository` is explicitly false; `tests/test_run_log.py` covers the stderr tee — both
 destinations written, content flushed while the run is still open, stderr
 restored on a normal exit and on a `BaseException`, two runs in the same
 second appending rather than erasing each other, `fileno` passing through

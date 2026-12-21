@@ -32,6 +32,12 @@ gardener/
     dev_loop.py      — resolves/derives a target repo's <slug>-dev-loop skill,
                        builds the create-dev-loop and tend prompts (including
                        the headless-safety preamble)
+    outside_text.py  — before a tend dispatch, lists only the open issues and
+                       PRs written entirely by owners, members and
+                       collaborators (one `gh api graphql` lookup) for the
+                       prompt and counts the rest as withheld; when that
+                       can't be established, nothing is listed and the run
+                       is not merge-eligible
     merge_allowlist.py — local JSON allow-list of repos `tend --allow-merge`
                        is permitted to actually merge PRs in
     garden.py        — local JSON opt-in list of repos `gardener overnight`
