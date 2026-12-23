@@ -11,6 +11,7 @@ import fcntl
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -607,10 +608,59 @@ class TestUsageDocumentsEveryVisibleFlag(unittest.TestCase):
                 self.assertNotIn(flag, visible)
 
 
+class TestSynopsesCoverEveryCommand(unittest.TestCase):
+    """The `## Usage` blocks at the top of `docs/USAGE.md` and in `README.md`
+    list every subcommand. The class above accepts a mention anywhere in
+    USAGE.md, so `eval` and `status --all-devices` were each documented
+    further down while missing from the synopsis people copy from."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def setUp(self):
+        self.commands = next(
+            a.choices for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction)
+        )
+
+    def _synopsis(self, relative_path):
+        """The usage fence's lines, keyed by the subcommands each one shows.
+        `gardener ps ... | stop ... | kill ...` shows three."""
+        text = (self.ROOT / relative_path).read_text(encoding="utf-8")
+        block = text.split("```\ngardener align ", 1)[1].split("\n```", 1)[0]
+        lines = {}
+        for line in ("gardener align " + block).splitlines():
+            words = line.split()
+            lines[words[1]] = line
+            if words[1] == "ps":
+                for before, word in zip(words, words[1:]):
+                    if before == "|" and word in self.commands:
+                        lines[word] = line
+        return lines
+
+    def test_every_subcommand_is_in_both_synopses(self):
+        for path in ("docs/USAGE.md", "README.md"):
+            with self.subTest(path=path):
+                self.assertEqual(sorted(set(self.commands) - set(self._synopsis(path))), [])
+
+    def test_usage_md_synopsis_shows_each_commands_visible_flags(self):
+        """USAGE.md only: README's block is a shortened one. A command with
+        subcommands of its own (`hub`, `garden`, `allowlist`) is skipped,
+        since the block names those without their flags."""
+        synopsis = self._synopsis("docs/USAGE.md")
+        for name, parser in self.commands.items():
+            if any(isinstance(a, argparse._SubParsersAction) for a in parser._actions):
+                continue
+            shown = set(re.findall(r"(?<![\w-])--?[a-z][a-z-]*", synopsis.get(name, "")))
+            for action in parser._actions:
+                if not action.option_strings or action.help == argparse.SUPPRESS or action.dest == "help":
+                    continue
+                with self.subTest(command=name, flag=action.option_strings[-1]):
+                    self.assertTrue(shown & set(action.option_strings))
+
+
 class TestLogNameWiring(unittest.TestCase):
     """main() only wraps a subcommand's run in a `run_log` when the parser
-    set `log_name` for it — the dispatching commands (align/tend/overnight),
-    never the read-only ones. See cli.py's `main` and CLAUDE.md's testing
+    set `log_name` for it — the dispatching commands
+    (align/tend/overnight/score/eval), never the read-only ones. See cli.py's `main` and CLAUDE.md's testing
     section."""
 
     def setUp(self):
@@ -621,6 +671,8 @@ class TestLogNameWiring(unittest.TestCase):
             "align": ["align", "--repo", "owner/name"],
             "tend": ["tend", "--repo", "owner/name"],
             "overnight": ["overnight"],
+            "score": ["score"],
+            "eval": ["eval", "some-provider"],
         }
         for name, argv in cases.items():
             with self.subTest(command=name):
@@ -652,6 +704,19 @@ class TestLogNameWiring(unittest.TestCase):
         self.assertEqual(result, 0)
         mock_cmd_status.assert_called_once()
         mock_tee_stderr.assert_not_called()
+
+    @patch("gardener.cli.sessions.register")
+    @patch("gardener.cli.run_log.tee_stderr")
+    @patch("gardener.cli.cmd_score", return_value=0)
+    def test_score_list_opens_no_log_and_registers_no_session(
+        self, mock_cmd_score, mock_tee_stderr, mock_register
+    ):
+        """`score` dispatches, but `score --list` only reads stored scores."""
+        self.assertEqual(main(["score", "--list"]), 0)
+
+        mock_cmd_score.assert_called_once()
+        mock_tee_stderr.assert_not_called()
+        mock_register.assert_not_called()
 
     @patch("gardener.cli.run_log.tee_stderr")
     @patch("gardener.cli.cmd_align")
@@ -4521,6 +4586,16 @@ class TestSessionTarget(unittest.TestCase):
     def test_overnight_targets_the_garden(self):
         self.assertEqual(_session_target(SimpleNamespace()), "garden")
         self.assertEqual(_session_target(SimpleNamespace(repo=None)), "garden")
+
+    def test_score_targets_its_repos_joined_or_the_garden(self):
+        parser = build_parser()
+        self.assertEqual(
+            _session_target(parser.parse_args(["score", "--repo", "a/b", "--repo", "c/d"])), "a/b,c/d")
+        self.assertEqual(_session_target(parser.parse_args(["score"])), "garden")
+
+    def test_eval_targets_its_provider(self):
+        self.assertEqual(
+            _session_target(build_parser().parse_args(["eval", "local-gpu"])), "eval:local-gpu")
 
 
 class TestSessionCommands(unittest.TestCase):

@@ -8,8 +8,9 @@ gardener garden list | add --repo <owner/repo> | remove --repo <owner/repo>
 gardener overnight [--hours N] [--model M] [--timeout SECONDS] [--concurrency N] [--strategy round-robin|issue-count|random|parpt] [--rescore-limit N] [--broken-first-limit N] [--max-runs N] [--max-tokens N] [--no-self-update] [--no-preflight]
 gardener score [--repo <owner/repo>]... [--all] [--limit N] [--stale-days N] [--list [--json]] [--model M] [--timeout SECONDS]
 gardener doctor [-v | --verbose] [--offline]
-gardener status [--repo <owner/repo>] [--limit N]
+gardener status [--repo <owner/repo>] [--limit N] [--all-devices]
 gardener route --repo <owner/repo> [--mode MODE] [--path <dir>] [--no-health] [--no-ready]
+gardener eval <provider> [--spend-quota] [--keep <dir>] [--no-health]
 gardener ps [-a] [-q] | stop [--all] [-t SECONDS] [session...] | kill [--all] [-s SIGNAL] [session...]
 gardener hub serve | sync | status | devices | digest | city-still | token
 gardener tail-transcript <path> [-f | --follow]
@@ -674,8 +675,9 @@ reading as the file grows, like `tail -f`, until interrupted.
 
 ### Listing and stopping sessions
 
-A *session* is one running dispatching process — an `align`, a `tend`, or
-an `overnight`. Every one of them registers itself under
+A *session* is one running dispatching process — an `align`, a `tend`, an
+`overnight`, a `score` (except `score --list`, which dispatches nothing) or
+an `eval`. Every one of them registers itself under
 `~/.local/state/gardener/sessions/<id>.json` for the duration of its run,
 which is what makes the three commands below possible. The names and flags
 deliberately mirror the docker CLI, since that vocabulary is already in
@@ -705,7 +707,9 @@ SESSION    COMMAND    TARGET                             PID      STARTED  STATU
 ```
 
 `TARGET` is the `--repo` an `align`/`tend` was given, or `garden` for an
-`overnight` run (whose target is the whole opt-in list). `STARTED` is age
+`overnight` run (whose target is the whole opt-in list). A `score` shows its
+`--repo` values joined with commas, or `garden` without any, and an `eval`
+shows `eval:<provider>`. `STARTED` is age
 since the session started, not runtime — no end time is recorded, since a
 session killed outright never gets to write one, and a column that is only
 sometimes a duration is worse than one that is always an age. The
@@ -764,8 +768,8 @@ signal. See `sessions.py`'s module docstring for the rest of the design.
 
 ### Run logs
 
-`align`, `tend`, and `overnight` also mirror their own stderr narration to
-a run log at `~/.local/state/gardener/logs/<command>-<YYYYmmdd-HHMMSS>.log`
+`align`, `tend`, `overnight`, `score` (except `score --list`) and `eval`
+also mirror their own stderr narration to a run log at `~/.local/state/gardener/logs/<command>-<YYYYmmdd-HHMMSS>.log`
 (`run_log.py`; the path is printed as the run's first line). This is what
 makes the dashboard's live panels work at all: those panels are built by
 re-reading gardener's `gardener: tending <repo> ...` / `gardener: finished

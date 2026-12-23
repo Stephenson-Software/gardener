@@ -62,7 +62,7 @@ start. `gardener tail-transcript <path> [-f]` pretty-prints that file. See
 `docs/USAGE.md`'s "Live session visibility" section.
 
 A running dispatch is also a *handle*, not just a log: `sessions.py`
-registers every `align`/`tend`/`overnight` process under
+registers every `align`/`tend`/`overnight`/`score`/`eval` process under
 `<state>/sessions/<id>.json` for its lifetime, and `gardener ps` /
 `gardener stop` / `gardener kill` list and stop them — deliberately shaped
 like the docker CLI (`-a`, `-q`, `--time`, `--signal`, id-prefix matching)

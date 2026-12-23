@@ -330,7 +330,7 @@ gardener ps [-a] [-q]
 gardener stop <session>... | --all [-t SECONDS]
 gardener kill <session>... | --all [-s SIGNAL]
 gardener doctor [-v] [--offline]
-gardener status [--repo <owner/repo>] [--limit N]
+gardener status [--repo <owner/repo>] [--limit N] [--all-devices]
 gardener route --repo <owner/repo> [--mode MODE] [--path <dir>] [--no-health] [--no-ready]
 gardener eval <provider> [--spend-quota] [--keep <dir>] [--no-health]
 gardener hub serve | sync | status | devices | digest | city-still | token
