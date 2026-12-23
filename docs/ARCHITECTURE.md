@@ -14,8 +14,8 @@ gardener/
     __main__.py      — `python3 -m gardener` entry point (delegates to
                        cli.main, same as the `gardener` console script)
     cli.py           — argparse CLI (align, tend, allowlist, garden, overnight,
-                       score, ps/stop/kill, doctor, status, route, hub,
-                       tail-transcript, dashboard, update), prompt building,
+                       score, ps/stop/kill, doctor, status, route, eval,
+                       hub, tail-transcript, dashboard, update), prompt building,
                        orchestration
     dispatch.py      — the safety-gated subprocess wrapper around the agent:
                        `claude -p` by default (Mode/ModeSpec definitions and

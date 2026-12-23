@@ -1,7 +1,7 @@
 """Live-state heartbeats from a dispatching device to the hub (RFC 0010).
 
-While a dispatching command (`align`, `tend`, `overnight`) runs on a device
-with a hub configured, a daemon thread sends the hub a small snapshot of
+While a dispatching command (`align`, `tend`, `overnight`, `score`, `eval`)
+runs on a device with a hub configured, a daemon thread sends the hub a small snapshot of
 what the device is doing now: the repos in flight, the batch, the overnight
 budget, and one entry per slot. It sends one immediately, then one every
 `GARDENER_HUB_HEARTBEAT_SECONDS` (default 60; 0 turns them off), and a

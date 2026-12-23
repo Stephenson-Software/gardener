@@ -150,8 +150,8 @@ next `gardener hub sync`.
 
 ### Live heartbeats
 
-While a dispatching command (`align`, `tend`, `overnight`) runs, a device
-with a hub also sends it a **heartbeat**: a small snapshot of what it is
+While a dispatching command (`align`, `tend`, `overnight`, `score`, `eval`)
+runs, a device with a hub also sends it a **heartbeat**: a small snapshot of what it is
 doing now (repos in flight, the batch, the overnight budget, and each
 slot's phase, idle time, stalled flag and whether a rate limit was seen).
 It sends one at the start, one every `GARDENER_HUB_HEARTBEAT_SECONDS`

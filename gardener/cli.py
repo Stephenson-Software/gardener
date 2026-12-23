@@ -3180,7 +3180,7 @@ def build_parser() -> argparse.ArgumentParser:
     score_parser.set_defaults(func=cmd_score, log_name="score")
 
     ps_parser = sub.add_parser(
-        "ps", help="List gardener's running dispatching sessions (align/tend/overnight)"
+        "ps", help="List gardener's running dispatching sessions (align/tend/overnight/score/eval)"
     )
     ps_parser.add_argument(
         "-a", "--all", action="store_true",

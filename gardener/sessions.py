@@ -1,6 +1,6 @@
 """A registry of gardener's own *live dispatching processes*, so a running
-`align`/`tend`/`overnight` can be listed and stopped by name instead of by
-hand with `ps` and `kill`.
+`align`/`tend`/`overnight`/`score`/`eval` can be listed and stopped by name
+instead of by hand with `ps` and `kill`.
 
 Why this exists: until this module, a running gardener had no handle. The
 process supervisor that started it (devsrv on Android, Task Scheduler on
